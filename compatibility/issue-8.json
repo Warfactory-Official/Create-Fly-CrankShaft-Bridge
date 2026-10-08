@@ -1,0 +1,75 @@
+{
+  "issue": "https://github.com/Warfactory-Official/CrankShaft/issues/8",
+  "create": {
+    "version": "26.2-rc-2-6.0.9-1",
+    "sha256": "d9c6cb6116d5caa1174a289ecd7d3cdd463ccef6e8db1249ab0bcfcd8c935870"
+  },
+  "target": {
+    "version": "1.5.9+mc26.2",
+    "filename": "crankshaft-fabric-1.5.9+mc26.2.jar",
+    "url": "https://repo.warfactory.co/releases/dev/engine_room/crankshaft-fabric/1.5.9+mc26.2/crankshaft-fabric-1.5.9+mc26.2.jar",
+    "sha256": "677b5cc40faa53dd0600ba1c77d0b319235bb7d9a5296081193aa82e878da847"
+  },
+  "addons": [
+    {
+      "repo": "chaevsfe/Blocks-And-Bogies",
+      "filename": "BlocksAndBogies-1.0.8-fly.26.2-beta.5+fabric-mc26.2.jar",
+      "url": "https://github.com/chaevsfe/Blocks-And-Bogies/releases/download/1.0.8-fly.26.2-beta.5/BlocksAndBogies-1.0.8-fly.26.2-beta.5%2Bfabric-mc26.2.jar",
+      "sha256": "a753bf4d91849333883c3e9cb0234f854634d94b139e53fb4a0b0b6871751421"
+    },
+    {
+      "repo": "chaevsfe/Create-Bits-n-Bobs",
+      "filename": "CreateBitsnBobs-2.3.2.1+fly-mc26.2.jar",
+      "url": "https://github.com/chaevsfe/Create-Bits-n-Bobs/releases/download/2.3.2.1%2Bfly-mc26.2/CreateBitsnBobs-2.3.2.1%2Bfly-mc26.2.jar",
+      "sha256": "a6dbc0e5f2033688aa74ffd5c3810ea52b14990ec463c33accad45a488754f13"
+    },
+    {
+      "repo": "chaevsfe/Create-Diesel-Generators",
+      "filename": "CreateDieselGenerators-1.3.15.1+fly-mc26.2.jar",
+      "url": "https://github.com/chaevsfe/Create-Diesel-Generators/releases/download/1.3.15.1%2Bfly-mc26.2/CreateDieselGenerators-1.3.15.1%2Bfly-mc26.2.jar",
+      "sha256": "51131d98ef1d36c36b902022c67217480f94f38a0264b48cd24ffdeec53e982e"
+    },
+    {
+      "repo": "chaevsfe/Create-Steam-n-Rails-Fly",
+      "filename": "Steam_Rails-1.7.2-fly.26.2-beta.16+fabric-mc26.2.jar",
+      "url": "https://github.com/chaevsfe/Create-Steam-n-Rails-Fly/releases/download/1.7.2-fly.26.2-beta.16/Steam_Rails-1.7.2-fly.26.2-beta.16%2Bfabric-mc26.2.jar",
+      "sha256": "c70bdccaa4f4b1da9ea34e34330c665cedf2c38f29d503e469650392777f4e0b"
+    },
+    {
+      "repo": "chaevsfe/create_connected",
+      "filename": "create_connected-1.3.2-fly.26.2-beta.12+fabric-mc26.2.jar",
+      "url": "https://github.com/chaevsfe/create_connected/releases/download/1.3.2-fly.26.2-beta.12/create_connected-1.3.2-fly.26.2-beta.12%2Bfabric-mc26.2.jar",
+      "sha256": "aecba5e7ee99341a5feea99b368489459e508fd08561787cc4712dd6906ac573"
+    },
+    {
+      "repo": "chaevsfe/createaddition",
+      "filename": "createaddition-1.7.0-fly.26.2-beta.13+fabric-mc26.2.jar",
+      "url": "https://github.com/chaevsfe/createaddition/releases/download/1.7.0-fly.26.2-beta.13/createaddition-1.7.0-fly.26.2-beta.13%2Bfabric-mc26.2.jar",
+      "sha256": "cb9375c45285852e2980a554e74b0987b54541f50c3ab5b8f168ae919b1f5e7f"
+    },
+    {
+      "repo": "chaevsfe/PowerGrid",
+      "filename": "PowerGrid-0.6.2.1+fly-mc26.2.jar",
+      "url": "https://github.com/chaevsfe/PowerGrid/releases/download/0.6.2.1%2Bfly-mc26.2/PowerGrid-0.6.2.1%2Bfly-mc26.2.jar",
+      "sha256": "659f1328ed24cdefcb95492852f2c539077b3c62463f9bd0dae6164d9f20a63b"
+    }
+  ],
+  "nested": [
+    {
+      "parent": "CreateBitsnBobs-2.3.2.1+fly-mc26.2.jar",
+      "entry": "META-INF/jars/StrutYourStuff-1.3.1-fly.26.2-beta.7+fabric-mc26.2.jar",
+      "filename": "StrutYourStuff-1.3.1-fly.26.2-beta.7+fabric-mc26.2.jar",
+      "sha256": "7077b4314b9f3fa9a1602ddf6fc05f8280367ae9b189036055a2ac6b8d0310fb"
+    },
+    {
+      "parent": "CreateBitsnBobs-2.3.2.1+fly-mc26.2.jar",
+      "entry": "META-INF/jars/CreateReiViewer-1.0.1+fly-mc26.2.jar",
+      "filename": "CreateReiViewer-1.0.1+fly-mc26.2.jar",
+      "sha256": "137696d6ac87ff23c69050759cdc040c9612121d6cbfc5073bb85ff215c67f1a"
+    }
+  ],
+  "unavailable": [
+    "https://github.com/GravisLudio/create-enchantment-industry-fly-26.2",
+    "https://github.com/GravisLudio/create-dragons-plus-fly-26.2"
+  ]
+}

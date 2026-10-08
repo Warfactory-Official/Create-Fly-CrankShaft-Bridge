@@ -1,0 +1,291 @@
+import com.diffplug.spotless.LineEnding
+import groovy.json.JsonSlurper
+import java.nio.file.Files
+import java.nio.charset.StandardCharsets
+import java.nio.file.StandardCopyOption
+import java.security.MessageDigest
+import java.util.zip.ZipFile
+
+plugins {
+    id 'java'
+    id 'com.diffplug.spotless' version '8.10.2'
+}
+
+group = 'mov.movblock'
+version = project.bridge_version
+
+repositories {
+    mavenCentral()
+    maven {
+        url = 'https://maven.fabricmc.net/'
+    }
+    maven {
+        url = 'https://repo.warfactory.co/releases'
+        content {
+            includeGroup 'dev.engine_room'
+        }
+    }
+}
+
+java {
+    toolchain.languageVersion = JavaLanguageVersion.of(25)
+    withSourcesJar()
+}
+
+sourceSets {
+    clientTest
+    gametest {
+        compileClasspath += sourceSets.main.output
+        runtimeClasspath += sourceSets.main.output
+    }
+}
+
+configurations {
+    gametestImplementation.extendsFrom implementation
+    gametestCompileOnly.extendsFrom compileOnly
+    gametestRuntimeOnly.extendsFrom runtimeOnly
+}
+
+dependencies {
+    compileOnly 'org.joml:joml:1.10.8'
+    compileOnly "net.fabricmc:fabric-loader:${loader_version}"
+    runtimeOnly "net.fabricmc:fabric-loader:${loader_version}"
+    testImplementation "net.fabricmc:fabric-loader:${loader_version}"
+    testRuntimeOnly 'net.fabricmc:sponge-mixin:0.17.3+mixin.0.8.7'
+    implementation "org.ow2.asm:asm:${asm_version}"
+    implementation "org.ow2.asm:asm-tree:${asm_version}"
+    implementation "org.ow2.asm:asm-commons:${asm_version}"
+    implementation "org.ow2.asm:asm-analysis:${asm_version}"
+    testImplementation 'org.junit.jupiter:junit-jupiter:6.1.3'
+    testRuntimeOnly 'org.junit.platform:junit-platform-launcher:6.1.3'
+    testImplementation 'org.lwjgl:lwjgl:3.4.1'
+    testImplementation 'org.joml:joml:1.10.8'
+    testImplementation "dev.engine_room:crankshaft-fabric:${crankshaft_version}"
+    def os = System.getProperty('os.name').toLowerCase(Locale.ROOT)
+    def arch = System.getProperty('os.arch').toLowerCase(Locale.ROOT)
+    def nativePlatform = os.contains('windows') ? 'windows' : os.contains('mac') ? 'macos' : 'linux'
+    def nativeArch = arch.contains('aarch64') || arch.contains('arm64') ? '-arm64' : ''
+    testRuntimeOnly "org.lwjgl:lwjgl:3.4.1:natives-${nativePlatform}${nativeArch}"
+
+    clientTestImplementation 'net.fabricmc.fabric-api:fabric-client-gametest-api-v1:6.0.2+0f4f1dca9e'
+    clientTestCompileOnly files(providers.gradleProperty('clientTestClasspathFile')
+            .map { file(it).readLines() }
+            .orElse([]))
+}
+
+tasks.register('clientTestJar', Jar) {
+    description = 'Package the isolated client GameTest mod.'
+    archiveClassifier = 'client-test'
+    from sourceSets.clientTest.output
+}
+
+tasks.register('runtimeDumpAgentJar', Jar) {
+    description = 'Package the optional runtime class-definition capture agent.'
+    archiveClassifier = 'runtime-dump-agent'
+    from(sourceSets.gametest.output) {
+        include 'mov/movblock/diagnostics/**'
+    }
+    manifest.attributes('Premain-Class': 'mov.movblock.diagnostics.RuntimeBytecodeAgent')
+}
+
+tasks.register('gametestJar', Jar) {
+    description = 'Package development diagnostics and CLI tools without production classes.'
+    archiveClassifier = 'gametest'
+    from sourceSets.gametest.output
+}
+
+tasks.register('verifyProductionArtifacts') {
+    group = 'verification'
+    description = 'Reject development tooling or references in production jars and sources.'
+    def artifacts = [tasks.named('jar', Jar), tasks.named('sourcesJar', Jar)]
+    dependsOn artifacts
+    inputs.files(artifacts.collect { it.flatMap { task -> task.archiveFile } })
+    doLast {
+        def packages = ['cli', 'audit', 'diagnostics', 'clienttest'].collect {
+            "mov/movblock/${it}/"
+        }
+        def developmentReferences = ['org/junit/', 'java/lang/instrument/', 'fixture/']
+        def scalarFixture = 'mov/movblock/bytecode/ScalarMigrationCompiler'
+        artifacts.each { artifact ->
+            def path = artifact.get().archiveFile.get().asFile
+            new ZipFile(path).withCloseable { jar ->
+                jar.stream().filter { !it.directory }.forEach { entry ->
+                    def content = jar.getInputStream(entry).withCloseable {
+                        new String(it.readAllBytes(), StandardCharsets.ISO_8859_1)
+                    }
+                    if (packages.any {
+                        entry.name.startsWith(it) || content.contains(it) ||
+                                content.contains(it.replace('/', '.'))
+                    } || entry.name == 'create_bridge_client_test.mixins.json' ||
+                            entry.name.startsWith('fixture/') || entry.name.startsWith(scalarFixture) ||
+                            content.contains(scalarFixture) ||
+                            developmentReferences.any { content.contains(it) || content.contains(it.replace('/', '.')) } ||
+                            content.contains('fabric-client-gametest') || content.contains('Premain-Class:') ||
+                            content.contains('Agent-Class:')) {
+                        throw new GradleException("Development tooling in production artifact: ${path.name}!${entry.name}")
+                    }
+                }
+            }
+        }
+    }
+}
+
+tasks.named('check') {
+    dependsOn tasks.named('verifyProductionArtifacts')
+}
+
+tasks.register('stageClientTestDependencies', Copy) {
+    from configurations.clientTestRuntimeClasspath
+    into layout.buildDirectory.dir('client-test/test-mod-dependencies')
+}
+
+tasks.withType(JavaCompile).configureEach {
+    options.release = 25
+}
+
+tasks.named('compileJava', JavaCompile) {
+    options.debugOptions.debugLevel = 'source,lines'
+}
+
+spotless {
+    lineEndings = LineEnding.UNIX
+    java {
+        target 'src/**/*.java'
+        googleJavaFormat('1.35.0').aosp().reorderImports(false)
+        removeUnusedImports()
+        importOrder('', 'java', 'javax', '#')
+    }
+    format('projectFiles') {
+        target '*.gradle', '*.properties', '.gitignore', '.editorconfig',
+                'scripts/*.ps1', 'compatibility/*.json', 'src/**/*.json'
+        trimTrailingWhitespace()
+        endWithNewline()
+    }
+    format('markdown') {
+        target '*.md'
+        endWithNewline()
+    }
+}
+
+processResources {
+    inputs.property 'version', project.version
+    inputs.property 'crankshaftVersion', project.crankshaft_version
+    filesMatching('fabric.mod.json') {
+        expand version: project.version, crankshaftVersion: project.crankshaft_version
+    }
+}
+
+test {
+    useJUnitPlatform()
+    jvmArgs '--enable-native-access=ALL-UNNAMED'
+    if (project.hasProperty('createJar')) {
+        systemProperty 'bridge.createJar', project.createJar
+    }
+}
+
+tasks.register('audit', JavaExec) {
+    group = 'verification'
+    description = 'Audit original Create Fly and optional addon jars against CrankShaft.'
+    classpath = sourceSets.gametest.runtimeClasspath
+    mainClass = 'mov.movblock.cli.AuditMain'
+    doFirst {
+        if (!project.hasProperty('createJar') || !project.hasProperty('crankshaftJar')) {
+            throw new GradleException('Provide -PcreateJar=<original jar> -PcrankshaftJar=<target jar>')
+        }
+        args '--target', project.crankshaftJar, '--input', project.createJar,
+                '--report', layout.buildDirectory.file('reports/migration-audit.txt').get().asFile.absolutePath
+        if (project.hasProperty('addonJars')) {
+            project.addonJars.split(';').each {
+                args '--input', it
+            }
+        }
+    }
+}
+
+tasks.register('migrate', JavaExec) {
+    group = 'verification'
+    description = 'Generate replacement jars after migration validation, preserving the supplied inputs.'
+    classpath = sourceSets.gametest.runtimeClasspath
+    mainClass = 'mov.movblock.cli.MigrateMain'
+    doFirst {
+        if (!project.hasProperty('createJar') || !project.hasProperty('crankshaftJar')) {
+            throw new GradleException('Provide -PcreateJar=<original jar> -PcrankshaftJar=<target jar>')
+        }
+        args '--target', project.crankshaftJar, '--input', project.createJar,
+                '--output', layout.buildDirectory.dir('migrated-mods').get().asFile.absolutePath
+        if (project.hasProperty('addonJars')) {
+            project.addonJars.split(';').each {
+                args '--input', it
+            }
+        }
+    }
+}
+
+tasks.register('verifyIssue8', JavaExec) {
+    group = 'verification'
+    description = 'Migrate the pinned released addons from CrankShaft issue 8, including selected bundled consumers.'
+    classpath = sourceSets.gametest.runtimeClasspath
+    mainClass = 'mov.movblock.cli.MigrateMain'
+    doFirst {
+        if (!project.hasProperty('createJar')) {
+            throw new GradleException('Provide -PcreateJar=<original jar>')
+        }
+        def corpus = new JsonSlurper().parse(file('compatibility/issue-8.json'))
+        if (corpus.target.version != project.crankshaft_version) {
+            throw new GradleException('Issue 8 corpus does not match the configured CrankShaft version')
+        }
+        def directory = layout.buildDirectory.dir('compatibility/issue-8').get().asFile.toPath()
+        Files.createDirectories(directory)
+        def verifyHash = { path, expected ->
+            def digest = MessageDigest.getInstance('SHA-256')
+            Files.newInputStream(path).withCloseable { stream ->
+                byte[] buffer = new byte[65536]
+                int count
+                while ((count = stream.read(buffer)) != -1) {
+                    digest.update(buffer, 0, count)
+                }
+            }
+            if (HexFormat.of().formatHex(digest.digest()) != expected) {
+                throw new GradleException("Compatibility input has an unexpected SHA-256: ${path}")
+            }
+        }
+        def fetch = { artifact ->
+            def destination = directory.resolve(artifact.filename)
+            if (!Files.exists(destination)) {
+                def temporary = Files.createTempFile(directory, 'download-', '.tmp')
+                try {
+                    URI.create(artifact.url).toURL().openStream().withCloseable { stream ->
+                        Files.copy(stream, temporary, StandardCopyOption.REPLACE_EXISTING)
+                    }
+                    verifyHash(temporary, artifact.sha256)
+                    Files.move(temporary, destination)
+                } finally {
+                    Files.deleteIfExists(temporary)
+                }
+            } else {
+                verifyHash(destination, artifact.sha256)
+            }
+            return destination
+        }
+        def create = file(project.createJar).toPath()
+        verifyHash(create, corpus.create.sha256)
+        def target = fetch(corpus.target)
+        def addons = corpus.addons.collect { fetch(it) }
+        def nested = corpus.nested.collect { artifact ->
+            def parent = directory.resolve(artifact.parent)
+            def destination = directory.resolve(artifact.filename)
+            new ZipFile(parent.toFile()).withCloseable { jar ->
+                jar.getInputStream(jar.getEntry(artifact.entry)).withCloseable { stream ->
+                    Files.copy(stream, destination, StandardCopyOption.REPLACE_EXISTING)
+                }
+            }
+            verifyHash(destination, artifact.sha256)
+            return destination
+        }
+        args '--target', target.toString(), '--input', create.toString(),
+                '--output', directory.resolve('migrated').toString()
+        (addons + nested).each {
+            args '--input', it.toString()
+        }
+    }
+}

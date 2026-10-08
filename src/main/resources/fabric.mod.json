@@ -1,0 +1,18 @@
+{
+  "schemaVersion": 1,
+  "id": "create_crankshaft_bridge",
+  "version": "${version}",
+  "name": "Create Fly CrankShaft Bridge",
+  "description": "Experimental early bytecode migration of Create Fly and its addons to CrankShaft.",
+  "environment": "client",
+  "languageAdapters": {
+    "create_crankshaft_bridge_bootstrap": "mov.movblock.bootstrap.BridgeBootstrap"
+  },
+  "depends": {
+    "fabricloader": ">=0.19.5",
+    "minecraft": "~26.2",
+    "java": ">=25",
+    "create": "=6.0.9-1",
+    "crankshaft": ">=${crankshaftVersion}"
+  }
+}

@@ -1,0 +1,15 @@
+{
+  "schemaVersion": 1,
+  "id": "create_bridge_client_test",
+  "version": "1.0.0",
+  "name": "Create Bridge Client Test",
+  "environment": "client",
+  "mixins": ["create_bridge_client_test.mixins.json"],
+  "entrypoints": {
+    "fabric-client-gametest": ["mov.movblock.clienttest.BridgeClientTest"]
+  },
+  "depends": {
+    "create_crankshaft_bridge": "*",
+    "fabric-client-gametest-api-v1": "*"
+  }
+}
