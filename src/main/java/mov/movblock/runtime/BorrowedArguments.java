@@ -1,7 +1,29 @@
 package mov.movblock.runtime;
 
+import java.util.concurrent.ConcurrentHashMap;
+
 /** Checked virtual copy operations may only receive owned state on a verified concrete class. */
 public final class BorrowedArguments {
+    @FunctionalInterface
+    public interface Verifier {
+        boolean accepts(Class<?> actual, Class<?> declared, String operation);
+    }
+
+    private static volatile Verifier verifier;
+    private static final ClassValue<ConcurrentHashMap<String, Boolean>> proofs =
+            new ClassValue<>() {
+                @Override
+                protected ConcurrentHashMap<String, Boolean> computeValue(Class<?> type) {
+                    return new ConcurrentHashMap<>();
+                }
+            };
+
+    public static void installVerifier(Verifier next) {
+        if (verifier != null)
+            throw new IllegalStateException("Receiver verifier is already installed");
+        verifier = next;
+    }
+
     private BorrowedArguments() {}
 
     public static void requireReceiver(
@@ -10,7 +32,13 @@ public final class BorrowedArguments {
         if (actual == declared) return;
         // Compare defining loaders and descriptor names without loading unused optional classes.
         if (actual.getClassLoader() != declared.getClassLoader()
-                || !listed(actual.getName(), types))
+                || !listed(actual.getName(), types)
+                        && !proofs.get(actual)
+                                .computeIfAbsent(
+                                        operation,
+                                        key ->
+                                                verifier != null
+                                                        && verifier.accepts(actual, declared, key)))
             throw new IllegalStateException("Unverified borrowed JOML receiver: " + operation);
     }
 

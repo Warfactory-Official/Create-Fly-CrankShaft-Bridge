@@ -88,6 +88,19 @@ public final class NamespaceRemapper extends Remapper {
 
     @Override
     public String mapFieldName(String owner, String name, String descriptor) {
+        if (owner.equals(EMBEDDED + "api/material/DepthTest")
+                && descriptor.equals('L' + owner + ';')
+                && map(owner).equals(NATIVE + "api/material/DepthTest")) {
+            // Create Fly names host comparisons directly; CrankShaft reverses conventional
+            // comparisons for Minecraft's reversed-Z buffer.
+            return switch (name) {
+                case "LESS" -> "GREATER";
+                case "LEQUAL" -> "GEQUAL";
+                case "GREATER" -> "LESS";
+                case "GEQUAL" -> "LEQUAL";
+                default -> name;
+            };
+        }
         return owner.equals(EngineTakeover.MIXINS + "PoseStackMixin")
                         && name.equals("flywheel$wrapper")
                 ? "createBridge$poseStackWrapper"

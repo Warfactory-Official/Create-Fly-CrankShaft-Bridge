@@ -14,7 +14,9 @@ import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.List;
 import java.util.Map;
+import java.util.Set;
 import java.util.TreeMap;
+import java.util.TreeSet;
 import java.util.stream.Collectors;
 
 /** Private final receiver fields are checked when assigned, preserving their lifetime invariant. */
@@ -23,20 +25,24 @@ final class FieldReceiverChecks {
     private final ClassNode owner;
     private final boolean targetedByMixin;
     private final Map<FieldKey, List<String>> checks = new TreeMap<>();
+    private final Map<FieldKey, Set<String>> operations = new TreeMap<>();
 
-    FieldReceiverChecks(ClassIndex classes, ClassNode owner) {
+    FieldReceiverChecks(ClassIndex classes, ClassNode owner, Set<String> unprovenMixinTargets) {
         this.classes = classes;
         this.owner = owner;
         targetedByMixin =
-                classes.classes().values().stream()
-                        .anyMatch(
-                                node ->
-                                        MixinFieldGuard.targets(node).stream()
-                                                        .anyMatch(
-                                                                target ->
-                                                                        classes.isSubclass(
-                                                                                target, owner.name))
-                                                && !constructorOperationsOnly(node));
+                unprovenMixinTargets.stream()
+                                .anyMatch(target -> classes.isSubclass(target, owner.name))
+                        || classes.classes().values().stream()
+                                .anyMatch(
+                                        node ->
+                                                MixinFieldGuard.targets(node).stream()
+                                                                .anyMatch(
+                                                                        target ->
+                                                                                classes.isSubclass(
+                                                                                        target,
+                                                                                        owner.name))
+                                                        && !constructorOperationsOnly(node));
     }
 
     private boolean constructorOperationsOnly(ClassNode mixin) {
@@ -105,7 +111,8 @@ final class FieldReceiverChecks {
         return null;
     }
 
-    boolean hoist(MethodInsnNode call, List<String> types, MethodSources sources) {
+    boolean hoist(
+            MethodInsnNode call, List<String> types, MethodSources sources, String operation) {
         if (targetedByMixin) return false;
         var origins = sources.origins(sources.receiver(call));
         if (origins.size() != 1
@@ -131,6 +138,7 @@ final class FieldReceiverChecks {
         if (!assigned) return false;
         checks.merge(
                 key, types, (before, after) -> before.stream().filter(after::contains).toList());
+        operations.computeIfAbsent(key, _ -> new TreeSet<>()).add(operation);
         return true;
     }
 
@@ -157,7 +165,14 @@ final class FieldReceiverChecks {
                                         .collect(Collectors.joining())));
                 code.add(
                         new LdcInsnNode(
-                                'L' + key.owner() + ';' + key.name() + ':' + key.descriptor()));
+                                'L'
+                                        + key.owner()
+                                        + ';'
+                                        + key.name()
+                                        + ':'
+                                        + key.descriptor()
+                                        + '\n'
+                                        + String.join("\n", operations.get(key))));
                 code.add(
                         new MethodInsnNode(
                                 Opcodes.INVOKESTATIC,

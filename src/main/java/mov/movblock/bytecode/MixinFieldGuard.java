@@ -19,7 +19,7 @@ public final class MixinFieldGuard {
         verifyMembers(node, classes, nativeFields, targets);
     }
 
-    static List<String> targets(ClassNode node) {
+    public static List<String> targets(ClassNode node) {
         List<String> targets = new ArrayList<>();
         for (AnnotationNode annotation :
                 annotations(node.visibleAnnotations, node.invisibleAnnotations)) {

@@ -20,14 +20,22 @@ import java.util.Map;
 import java.util.Set;
 
 /** Proves that source helpers neither mutate nor export a borrowed JOML parameter. */
-final class ReadOnlyParameters {
+public final class ReadOnlyParameters {
     private final ClassIndex classes;
     private final Map<String, Boolean> results = new HashMap<>();
     private final Set<String> active = new HashSet<>();
     private final Map<String, List<String>> checkedReceivers = new HashMap<>();
 
-    ReadOnlyParameters(ClassIndex classes) {
+    public ReadOnlyParameters(ClassIndex classes) {
         this.classes = classes;
+    }
+
+    public boolean verifiesReceiver(String actual, MethodInsnNode call, int... arguments) {
+        if (!classes.isSubclass(actual, call.owner)) return false;
+        for (int index : arguments) {
+            if (!accepts(call, index, actual)) return false;
+        }
+        return arguments.length > 0;
     }
 
     boolean accepts(MethodInsnNode call, int argument) {

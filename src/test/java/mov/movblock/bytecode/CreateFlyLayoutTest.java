@@ -5,13 +5,50 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.condition.EnabledIfSystemProperty;
+import org.objectweb.asm.ClassReader;
+import org.objectweb.asm.tree.ClassNode;
+import org.objectweb.asm.tree.FieldInsnNode;
 import org.objectweb.asm.tree.MethodInsnNode;
 
 import java.nio.file.Path;
 import java.util.Arrays;
+import java.util.Map;
 import java.util.stream.Collectors;
+import java.util.zip.ZipFile;
 
 class CreateFlyLayoutTest {
+    @Test
+    @EnabledIfSystemProperty(named = "bridge.createJar", matches = ".+")
+    void adaptsReleasedMaterialDefaultsToNativeReversedDepthComparisons() throws Exception {
+        String sourceType = NamespaceRemapper.EMBEDDED + "api/material/DepthTest";
+        String targetType = NamespaceRemapper.NATIVE + "api/material/DepthTest";
+        ClassNode builder = new ClassNode();
+        try (var jar = new ZipFile(System.getProperty("bridge.createJar"));
+                var stream =
+                        jar.getInputStream(
+                                jar.getEntry(
+                                        NamespaceRemapper.EMBEDDED
+                                                + "lib/material/SimpleMaterial$Builder.class"))) {
+            new ClassReader(stream).accept(builder, 0);
+        }
+        assertEquals("GEQUAL", defaultDepth(builder, sourceType));
+        var migrated = new NamespaceRemapper(Map.of(sourceType, targetType)).remap(builder);
+        assertEquals("LEQUAL", defaultDepth(migrated, targetType));
+    }
+
+    private static String defaultDepth(ClassNode builder, String type) {
+        return builder.methods.stream()
+                .filter(method -> method.name.equals("<init>") && method.desc.equals("()V"))
+                .flatMap(method -> Arrays.stream(method.instructions.toArray()))
+                .filter(
+                        instruction ->
+                                instruction instanceof FieldInsnNode field
+                                        && field.owner.equals(type))
+                .map(instruction -> ((FieldInsnNode) instruction).name)
+                .findFirst()
+                .orElseThrow();
+    }
+
     @Test
     @EnabledIfSystemProperty(named = "bridge.createJar", matches = ".+")
     void rewritesEveryOriginalRegistryAndPreservesNamesAndRepresentations() throws Exception {

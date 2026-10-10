@@ -21,6 +21,10 @@ import java.util.Set;
 
 /** Keeps Recipe Viewer's renderer factories without allocating duplicate Create GUI renderers. */
 public final class GuiRendererRegistrations {
+    public static boolean requiresDefinitionRewrite(String name) {
+        return name.equals(MIXIN) || name.equals(VIEWER);
+    }
+
     public static final String VIEWER = "dev/chaevsfe/createreiviewer/client/PipRenderers";
     private static final String MIXIN = "com/zurrtum/create/client/mixin/GuiRendererMixin";
     private static final String RENDERERS = "com/zurrtum/create/client/foundation/gui/render/";

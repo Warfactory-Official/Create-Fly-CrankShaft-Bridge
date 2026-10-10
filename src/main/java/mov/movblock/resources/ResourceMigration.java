@@ -52,7 +52,8 @@ public final class ResourceMigration {
                     entry instanceof String string ? string : (String) object(entry).get("config");
             declare(jar, declarations, config, Kind.MIXIN);
             Object refmap = readObject(jar, config).get("refmap");
-            if (refmap != null) declare(jar, declarations, (String) refmap, Kind.REFMAP);
+            if (refmap != null && jar.getEntry((String) refmap) != null)
+                declare(jar, declarations, (String) refmap, Kind.REFMAP);
         }
         for (String key : List.of("accessWidener", "classTweaker")) {
             Object tweaker = metadata.get(key);

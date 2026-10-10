@@ -11,6 +11,7 @@ import org.objectweb.asm.Opcodes;
 import org.objectweb.asm.Type;
 import org.objectweb.asm.tree.AnnotationNode;
 import org.objectweb.asm.tree.ClassNode;
+import org.objectweb.asm.tree.FieldInsnNode;
 import org.objectweb.asm.tree.FieldNode;
 import org.objectweb.asm.tree.FrameNode;
 import org.objectweb.asm.tree.InsnNode;
@@ -27,6 +28,72 @@ class NamespaceRemapperTest {
     private final String oldType = NamespaceRemapper.EMBEDDED + "api/visual/Visual";
     private final String newType = NamespaceRemapper.NATIVE + "api/visual/Visual";
     private final NamespaceRemapper remapper = new NamespaceRemapper(Map.of(oldType, newType));
+
+    @Test
+    void preservesHostDepthComparisonsAcrossConstantsAndFieldHandles() {
+        String sourceType = NamespaceRemapper.EMBEDDED + "api/material/DepthTest";
+        String targetType = NamespaceRemapper.NATIVE + "api/material/DepthTest";
+        NamespaceRemapper depth = new NamespaceRemapper(Map.of(sourceType, targetType));
+        Map<String, String> constants =
+                Map.of(
+                        "LESS",
+                        "GREATER",
+                        "LEQUAL",
+                        "GEQUAL",
+                        "GREATER",
+                        "LESS",
+                        "GEQUAL",
+                        "LEQUAL",
+                        "EQUAL",
+                        "EQUAL",
+                        "NOTEQUAL",
+                        "NOTEQUAL",
+                        "OFF",
+                        "OFF",
+                        "NEVER",
+                        "NEVER",
+                        "ALWAYS",
+                        "ALWAYS");
+        ClassNode source = new ClassNode(Opcodes.ASM9);
+        source.name = "addon/Material";
+        source.superName = "java/lang/Object";
+        MethodNode method =
+                new MethodNode(Opcodes.ACC_PUBLIC | Opcodes.ACC_STATIC, "depth", "()V", null, null);
+        constants.forEach(
+                (oldName, newName) -> {
+                    method.instructions.add(
+                            new FieldInsnNode(
+                                    Opcodes.GETSTATIC,
+                                    sourceType,
+                                    oldName,
+                                    'L' + sourceType + ';'));
+                    method.instructions.add(
+                            new LdcInsnNode(
+                                    new Handle(
+                                            Opcodes.H_GETSTATIC,
+                                            sourceType,
+                                            oldName,
+                                            'L' + sourceType + ';',
+                                            false)));
+                });
+        source.methods.add(method);
+        var rewritten = depth.remap(source).methods.getFirst().instructions.iterator();
+        constants.forEach(
+                (oldName, newName) -> {
+                    var field = (FieldInsnNode) rewritten.next();
+                    assertEquals(targetType, field.owner);
+                    assertEquals(newName, field.name);
+                    var handle = (Handle) ((LdcInsnNode) rewritten.next()).cst;
+                    assertEquals(targetType, handle.getOwner());
+                    assertEquals(newName, handle.getName());
+                    assertEquals(
+                            oldName,
+                            remapper.mapFieldName(sourceType, oldName, 'L' + sourceType + ';'));
+                    assertEquals(
+                            oldName,
+                            depth.mapFieldName("addon/DepthTest", oldName, "Laddon/DepthTest;"));
+                });
+    }
 
     @Test
     void rewritesTypeIdentityAcrossSignaturesAnnotationsFramesAndLambdaHandles() {

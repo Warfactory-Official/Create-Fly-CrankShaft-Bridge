@@ -1,7 +1,9 @@
 package mov.movblock.bootstrap;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertThrows;
 
+import mov.movblock.resources.DemandMigration;
 import net.fabricmc.loader.api.ModContainer;
 import net.fabricmc.loader.impl.discovery.ModCandidateImpl;
 import net.fabricmc.loader.impl.metadata.DependencyOverrides;
@@ -19,7 +21,6 @@ import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.Collection;
 import java.util.List;
-import java.util.Map;
 import java.util.zip.ZipEntry;
 import java.util.zip.ZipOutputStream;
 
@@ -27,26 +28,30 @@ class ModRootInstallerTest {
     @TempDir Path directory;
 
     @Test
-    void classTweakersAndResourceRootsFollowReplacementJars() throws Exception {
+    void classTweakersUseTheReadOnlyViewAndPreserveOriginalCodeSources() throws Exception {
         Path original = jar("original.jar", "original");
-        Path replacement = jar("replacement.jar", "replacement");
+        Path create = jar("create.jar", "original");
+        Path target = jar("target.jar", "original");
         ModContainer container = container(original);
         assertEquals(
                 "original",
                 Files.readString(container.findPath("sample.classtweaker").orElseThrow()));
-        try {
-            new ModRootInstaller().install(List.of(container), Map.of(original, replacement));
+        try (var migration = new DemandMigration(List.of(create, original), create, target)) {
+            new ModRootInstaller().install(List.of(container), migration);
             assertEquals(
-                    "replacement",
+                    "original",
                     Files.readString(container.findPath("sample.classtweaker").orElseThrow()));
             assertEquals(
-                    List.of(replacement),
+                    List.of(original),
                     KnotClasspathInstaller.field(container.getClass(), "codeSourcePaths")
                             .get(container));
+            assertThrows(
+                    java.nio.file.ReadOnlyFileSystemException.class,
+                    () ->
+                            Files.writeString(
+                                    container.findPath("sample.classtweaker").orElseThrow(),
+                                    "changed"));
         } finally {
-            for (Path root : container.getRootPaths()) {
-                root.getFileSystem().close();
-            }
             var uri = URI.create("jar:" + original.toUri());
             FileSystems.getFileSystem(uri).close();
         }
@@ -81,6 +86,10 @@ class ModRootInstallerTest {
     private Path jar(String name, String contents) throws Exception {
         Path path = directory.resolve(name).toAbsolutePath();
         try (ZipOutputStream stream = new ZipOutputStream(Files.newOutputStream(path))) {
+            stream.putNextEntry(new ZipEntry("fabric.mod.json"));
+            stream.write(
+                    "{\"accessWidener\":\"sample.classtweaker\"}".getBytes(StandardCharsets.UTF_8));
+            stream.closeEntry();
             stream.putNextEntry(new ZipEntry("sample.classtweaker"));
             stream.write(contents.getBytes(StandardCharsets.UTF_8));
             stream.closeEntry();

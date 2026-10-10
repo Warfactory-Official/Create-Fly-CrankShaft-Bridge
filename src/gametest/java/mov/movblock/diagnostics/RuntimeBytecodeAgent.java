@@ -20,6 +20,10 @@ import java.util.concurrent.atomic.AtomicInteger;
 /** Captures the bytes submitted to the JVM after Knot and Mixin transformations. */
 public final class RuntimeBytecodeAgent implements ClassFileTransformer {
     private static final byte[] COMPAT = "mov/movblock/compat/".getBytes(StandardCharsets.UTF_8);
+    private static final byte[] EARLY_CLIENT_BEHAVIOURS =
+            "createBridge$installClientBehaviour".getBytes(StandardCharsets.UTF_8);
+    private static final byte[] EARLY_CLIENT_FACTORY =
+            "createBridge$earlyClientBehaviour".getBytes(StandardCharsets.UTF_8);
     private final Path output;
     private final ConcurrentHashMap<String, Dump> dumps = new ConcurrentHashMap<>();
     private final AtomicInteger errors = new AtomicInteger();
@@ -59,7 +63,10 @@ public final class RuntimeBytecodeAgent implements ClassFileTransformer {
             String source =
                     location == null ? "<generated>" : location.toExternalForm().replace('\\', '/');
             boolean migrated = source.contains("/.create-crankshaft-bridge/");
-            boolean injected = contains(bytes, COMPAT);
+            boolean injected =
+                    contains(bytes, COMPAT)
+                            || contains(bytes, EARLY_CLIENT_BEHAVIOURS)
+                            || contains(bytes, EARLY_CLIENT_FACTORY);
             if (!migrated && !injected) {
                 return null;
             }

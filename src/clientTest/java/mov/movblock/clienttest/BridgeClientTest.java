@@ -66,6 +66,21 @@ public final class BridgeClientTest implements FabricClientGameTest {
     @Override
     public void runTest(ClientGameTestContext context) {
         context.runOnClient(client -> client.options.fov().set(70));
+        if (Boolean.getBoolean("bridge.clientTest.visualInitialization")) {
+            VisualInitializationScene.run(context);
+            System.out.println("BRIDGE_CLIENT_TEST_PASSED");
+            return;
+        }
+        if (Boolean.getBoolean("bridge.clientTest.headlamps")) {
+            HeadlampScene.run(context);
+            System.out.println("BRIDGE_CLIENT_TEST_PASSED");
+            return;
+        }
+        if (Boolean.getBoolean("bridge.clientTest.waterWheels")) {
+            WaterWheelScene.run(context);
+            System.out.println("BRIDGE_CLIENT_TEST_PASSED");
+            return;
+        }
         if (Boolean.getBoolean("bridge.clientTest.dumpRuntimeBytecode")) {
             context.runOnClient(client -> OptimizationChecks.run());
         }

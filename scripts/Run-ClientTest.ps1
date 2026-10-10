@@ -10,7 +10,7 @@ param (
     [string]$JavaHome = $env:JAVA_HOME,
     [ValidateSet('opengl', 'vulkan')]
     [string]$GraphicsBackend = 'opengl',
-    [ValidateSet('', 'flywheel:indirect', 'flywheel:vk_indirect', 'flywheel:gl_mesh_shader', 'flywheel:vk_mesh_shader')]
+    [ValidateSet('', 'flywheel:off', 'flywheel:indirect', 'flywheel:vk_indirect', 'flywheel:gl_mesh_shader', 'flywheel:vk_mesh_shader')]
     [string]$CrankshaftBackend = '',
     [ValidateSet('', 'off', 'translucent', 'opaque', 'full')]
     [string]$TerrainMode = '',
@@ -18,6 +18,13 @@ param (
     [string]$NtmJar,
     [string]$NtmNativesJar,
     [string]$CrankshaftJar,
+    [string]$BridgeJar,
+    [ValidatePattern('^[a-zA-Z0-9-]+$')]
+    [string]$RunLabel,
+    [string[]]$ExtraModJars = @(),
+    [switch]$WaterWheelScene,
+    [switch]$HeadlampScene,
+    [switch]$VisualInitializationScene,
     [switch]$DumpRuntimeBytecode,
     [switch]$OmitNtmBodies,
     [switch]$VulkanValidation,
@@ -25,6 +32,9 @@ param (
 )
 
 $ErrorActionPreference = 'Stop'
+if (@($WaterWheelScene, $HeadlampScene, $VisualInitializationScene).Where({ $_ }).Count -gt 1) {
+    throw 'Select only one focused client scene'
+}
 $projectDirectory = Split-Path $PSScriptRoot
 $corpusDirectory = Join-Path $projectDirectory 'build/compatibility/issue-8'
 $corpus = Get-Content (Join-Path $projectDirectory 'compatibility/issue-8.json') -Raw | ConvertFrom-Json
@@ -50,12 +60,21 @@ if ($OmitNtmBodies) {
     }
     $testSubdirectory += '-without-ntm-bodies'
 }
+if ($RunLabel) {
+    $testSubdirectory += '-' + $RunLabel
+}
 $testDirectory = Join-Path $projectDirectory $testSubdirectory
 $gameDirectory = Join-Path $testDirectory 'game'
 $modsDirectory = Join-Path $gameDirectory 'mods'
 New-Item -ItemType Directory -Path $modsDirectory -Force | Out-Null
 $configDirectory = Join-Path $gameDirectory 'config'
 New-Item -ItemType Directory -Path $configDirectory -Force | Out-Null
+# Iris selects renderer Mixins from this preference rather than --graphicsBackend.
+$optionsFile = Join-Path $gameDirectory 'options.txt'
+$options = if (Test-Path -LiteralPath $optionsFile) { @(Get-Content -LiteralPath $optionsFile) } else { @() }
+$options = @($options | Where-Object { !$_.StartsWith('preferredGraphicsBackend:') })
+$options += 'preferredGraphicsBackend:"' + $GraphicsBackend + '"'
+$options | Set-Content -LiteralPath $optionsFile -Encoding utf8NoBOM
 @{ backend = $CrankshaftBackend; flw_backends = @{ terrain = $TerrainMode } } | ConvertTo-Json -Depth 3 |
     Set-Content -LiteralPath (Join-Path $configDirectory 'crankshaft.json') -Encoding utf8NoBOM
 Get-ChildItem -LiteralPath $modsDirectory -Force -File -Filter '*.jar' | ForEach-Object {
@@ -119,12 +138,13 @@ if ($LASTEXITCODE -ne 0) {
 }
 
 $version = (Get-Content (Join-Path $projectDirectory 'gradle.properties') | Where-Object { $_ -match '^bridge_version=' }).Split('=')[1]
-$bridgeJar = Join-Path $projectDirectory ('build/libs/create-fly-crankshaft-bridge-' + $version + '.jar')
+$productionJar = if ($BridgeJar) { $BridgeJar } else { Join-Path $projectDirectory ('build/libs/create-fly-crankshaft-bridge-' + $version + '.jar') }
 $testJar = Join-Path $projectDirectory ('build/libs/create-fly-crankshaft-bridge-' + $version + '-client-test.jar')
-$modJars = @($CreateJar, $FabricApiJar, $target, $bridgeJar, $testJar) + @(
+$modJars = @($CreateJar, $FabricApiJar, $target, $productionJar, $testJar) + @(
     $corpus.addons | ForEach-Object { Join-Path $corpusDirectory $_.filename }
 )
 $modJars += @($SodiumJar, $NtmJar, $NtmNativesJar) | Where-Object { $_ }
+$modJars += $ExtraModJars
 foreach ($path in $modJars) {
     Copy-Item -LiteralPath $path -Destination $modsDirectory -Force
 }
@@ -149,6 +169,15 @@ $arguments = @(
 )
 if ($VulkanValidation) {
     $arguments += '--vulkanValidation'
+}
+if ($WaterWheelScene) {
+    $arguments = @('-Dbridge.clientTest.waterWheels=true') + $arguments
+}
+if ($HeadlampScene) {
+    $arguments = @('-Dbridge.clientTest.headlamps=true') + $arguments
+}
+if ($VisualInitializationScene) {
+    $arguments = @('-Dbridge.clientTest.visualInitialization=true') + $arguments
 }
 if ($OmitNtmBodies) {
     $arguments = @('-Dbridge.clientTest.omitNtmBodies=true') + $arguments

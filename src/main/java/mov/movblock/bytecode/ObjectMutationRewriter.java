@@ -29,6 +29,7 @@ import java.util.IdentityHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
+import java.util.TreeSet;
 import java.util.stream.Collectors;
 
 /** Writes owned JOML state at mutation sites; references that cannot be tracked are rejected. */
@@ -36,11 +37,20 @@ public final class ObjectMutationRewriter {
     private final ClassIndex classes;
     private final Map<FieldKey, NativeField> fields;
     private final ReadOnlyParameters readonly;
+    private final Set<String> unprovenMixinTargets;
 
     public ObjectMutationRewriter(ClassIndex classes, Map<FieldKey, NativeField> fields) {
+        this(classes, fields, Set.of());
+    }
+
+    public ObjectMutationRewriter(
+            ClassIndex classes,
+            Map<FieldKey, NativeField> fields,
+            Set<String> unprovenMixinTargets) {
         this.classes = classes;
         this.fields = Map.copyOf(fields);
         readonly = new ReadOnlyParameters(classes);
+        this.unprovenMixinTargets = Set.copyOf(unprovenMixinTargets);
         for (NativeField field : fields.values()) {
             if (!field.composite()) {
                 continue;
@@ -66,7 +76,8 @@ public final class ObjectMutationRewriter {
     public ClassNode rewrite(ClassNode input) {
         ClassNode output = new ClassNode(Opcodes.ASM9);
         input.accept(output);
-        FieldReceiverChecks fieldChecks = new FieldReceiverChecks(classes, output);
+        FieldReceiverChecks fieldChecks =
+                new FieldReceiverChecks(classes, output, unprovenMixinTargets);
         for (MethodNode method : output.methods) {
             if (method.instructions.size() == 0) {
                 continue;
@@ -86,6 +97,7 @@ public final class ObjectMutationRewriter {
             String location = output.name + '.' + method.name + method.desc;
             Map<AbstractInsnNode, Publication> publications = new IdentityHashMap<>();
             Map<MethodInsnNode, List<String>> checkedReceivers = new IdentityHashMap<>();
+            Map<MethodInsnNode, Set<Integer>> checkedArguments = new IdentityHashMap<>();
             for (AbstractInsnNode instruction : original) {
                 if (instruction instanceof FieldInsnNode field
                         && storage(field) != null
@@ -156,6 +168,7 @@ public final class ObjectMutationRewriter {
                         if (borrowed != null && !readonly.accepts(call, i)) {
                             List<String> types = readonly.checkedReceiverTypes(call, i);
                             if (!types.isEmpty()) {
+                                checkedArguments.computeIfAbsent(call, _ -> new TreeSet<>()).add(i);
                                 checkedReceivers.merge(
                                         call,
                                         types,
@@ -228,8 +241,18 @@ public final class ObjectMutationRewriter {
             coalesce(method, original, publications, sources);
             checkedReceivers.forEach(
                     (call, types) -> {
-                        if (!fieldChecks.hoist(call, types, sources))
-                            guardReceiver(method, call, types);
+                        String operation =
+                                'L'
+                                        + call.owner
+                                        + ';'
+                                        + call.name
+                                        + call.desc
+                                        + '#'
+                                        + checkedArguments.get(call).stream()
+                                                .map(String::valueOf)
+                                                .collect(Collectors.joining(","));
+                        if (!fieldChecks.hoist(call, types, sources, operation))
+                            guardReceiver(method, call, types, operation);
                     });
             discardUnusedCaptures(method, owners);
         }
@@ -269,7 +292,8 @@ public final class ObjectMutationRewriter {
                 });
     }
 
-    private static void guardReceiver(MethodNode method, MethodInsnNode call, List<String> types) {
+    private static void guardReceiver(
+            MethodNode method, MethodInsnNode call, List<String> types, String operation) {
         if (types.isEmpty())
             throw new IllegalArgumentException(
                     "No verified borrowed JOML receiver: "
@@ -301,7 +325,7 @@ public final class ObjectMutationRewriter {
                         types.stream()
                                 .map(type -> 'L' + type + ';')
                                 .collect(Collectors.joining())));
-        check.add(new LdcInsnNode('L' + call.owner + ';' + call.name + call.desc));
+        check.add(new LdcInsnNode(operation));
         check.add(
                 new MethodInsnNode(
                         Opcodes.INVOKESTATIC,

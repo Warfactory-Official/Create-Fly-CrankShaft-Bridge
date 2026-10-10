@@ -26,6 +26,76 @@ import java.util.function.LongConsumer;
 
 class ReadOnlyParametersTest {
     @Test
+    void admitsAProvenLateSubclassAndCachesItsDispatchProof() throws Exception {
+        ClassIndex classes = index();
+        addNativeObserver(classes, false);
+        String base = "fixture/BorrowedHelpers$NativeObserver";
+        String late = "fixture/LateNativeObserver";
+        addBorrow(classes, base, "read", "pose", false);
+        Map<String, byte[]> output = new HashMap<>(compile(classes));
+        classes.add(nativeSubclass(late, base), "late module");
+        output.put(late, compile(classes).get(late));
+        String unsafe = "fixture/BorrowedHelpers$MutatingNativeObserver";
+        try (var stream = getClass().getResourceAsStream('/' + unsafe + ".class")) {
+            byte[] bytes = stream.readAllBytes();
+            output.put(unsafe, bytes);
+            classes.add(bytes, "late unsafe module");
+        }
+        ClassLoader loader = NativeAbiTest.loader(output);
+        ReadOnlyParameters proof = new ReadOnlyParameters(classes);
+        int[] checks = {0};
+        mov.movblock.runtime.BorrowedArguments.installVerifier(
+                (actual, declared, operation) -> {
+                    if (actual.getClassLoader() != loader) return false;
+                    checks[0]++;
+                    return proof.verifiesReceiver(
+                            actual.getName().replace('.', '/'),
+                            new MethodInsnNode(
+                                    Opcodes.INVOKEVIRTUAL,
+                                    base,
+                                    "read",
+                                    "(Lorg/joml/Matrix4fc;)F",
+                                    false),
+                            0);
+                });
+        Class<?> instanceType = loader.loadClass("fixture.CompositeFixture");
+        Class<?> readerType = loader.loadClass(base.replace('/', '.'));
+        long pointer = MemoryUtil.nmemAllocChecked(128);
+        try {
+            NativeHandle handle = new NativeHandle(0);
+            Object instance = instanceType.getConstructor(InstanceHandle.class).newInstance(handle);
+            handle.move(pointer);
+            ((LongConsumer) instanceType.getMethod("writer").invoke(null)).accept(pointer);
+            Object reader =
+                    loader.loadClass(late.replace('/', '.'))
+                            .getConstructor(InstanceHandle.class)
+                            .newInstance(handle);
+            for (int index = 0; index < 2; index++)
+                assertEquals(
+                        1f, instanceType.getMethod("borrow", readerType).invoke(instance, reader));
+            assertEquals(1, checks[0]);
+            Object mutator =
+                    loader.loadClass(unsafe.replace('/', '.'))
+                            .getConstructor(InstanceHandle.class)
+                            .newInstance(handle);
+            for (int index = 0; index < 2; index++) {
+                var failure =
+                        assertThrows(
+                                InvocationTargetException.class,
+                                () ->
+                                        instanceType
+                                                .getMethod("borrow", readerType)
+                                                .invoke(instance, mutator));
+                assertInstanceOf(IllegalStateException.class, failure.getCause());
+            }
+            assertEquals(2, checks[0]);
+            assertEquals(1f, MemoryUtil.memGetFloat(pointer));
+        } finally {
+            MemoryUtil.nmemFree(pointer);
+        }
+    }
+
+    @Test
     void leavesUnusedOptionalClassesUnloadedAndChecksDefiningLoaderIdentity() throws Exception {
         ClassIndex classes = index();
         addNativeObserver(classes, false);

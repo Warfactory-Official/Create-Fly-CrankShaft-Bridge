@@ -24,6 +24,10 @@ import java.util.Set;
 
 /** Specializes pinned helper operations while retaining virtual behavior for custom subclasses. */
 final class TransformSpecializer {
+    static boolean requiresDefinitionRewrite(String name) {
+        return name.equals(SHIFT) || name.equals(INSTANCE);
+    }
+
     private static final String INSTANCE =
             NamespaceRemapper.EMBEDDED + "lib/instance/TransformedInstance";
     private static final String ROTATE = NamespaceRemapper.EMBEDDED + "lib/transform/Rotate";

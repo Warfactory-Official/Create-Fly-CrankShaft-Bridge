@@ -75,11 +75,6 @@ class ResourceMigrationTest {
                         Map.of("fabric.mod.json", "{\"mixins\":[\"missing.json\"]}"),
                         Map.of(
                                 "fabric.mod.json",
-                                "{\"mixins\":[\"renderer.json\"]}",
-                                "renderer.json",
-                                "{\"refmap\":\"missing.data\"}"),
-                        Map.of(
-                                "fabric.mod.json",
                                 "{\"mixins\":[\"renderer.json\"],\"accessWidener\":\"renderer.json\"}",
                                 "renderer.json",
                                 "{}"))) {
@@ -90,6 +85,21 @@ class ResourceMigrationTest {
                                 ResourceMigration.forJar(
                                         new NamespaceRemapper(Map.of()), Set.of(), jar));
             }
+        }
+    }
+
+    @Test
+    void missingOptionalRefmapDoesNotPreventResourceMigration(@TempDir Path directory)
+            throws Exception {
+        try (ZipFile jar =
+                jar(
+                        directory,
+                        Map.of(
+                                "fabric.mod.json",
+                                "{\"mixins\":[\"renderer.json\"]}",
+                                "renderer.json",
+                                "{\"refmap\":\"missing.data\"}"))) {
+            ResourceMigration.forJar(new NamespaceRemapper(Map.of()), Set.of(), jar);
         }
     }
 
