@@ -2,7 +2,7 @@
 
 Fabric 26.2 addon that migrates original Create Fly and its addons to CrankShaft at startup. It rewrites bytecode to native instance storage without per-frame instance writers or instance wrapper objects.
 
-**Experimental; an isolated client smoke test passes with seven released addons.** The addon installs demand-driven streams before class tweakers and Mixin bootstrap. It checks requested class constant pools and affected inheritance, plans native storage for the necessary modules, and validates each transformed class before definition. Unsupported affected code fails when requested. Broader gameplay and addon functionality remain unverified.
+An isolated client smoke test passes with seven released addons. The addon installs demand-driven streams before class tweakers and Mixin bootstrap. It checks requested class constant pools and affected inheritance, plans native storage for the necessary modules, and validates each transformed class before definition. Unsupported affected code fails when requested. Broader gameplay and addon functionality remain unverified.
 
 Runtime dependencies accept Fabric Loader 0.19.5 or newer and CrankShaft 1.5.9+mc26.2 or newer. Bootstrap checks the actual Loader structure and installation phase; migration checks the installed CrankShaft class and member contracts. Build dependencies and regression fixtures pin Loader 0.19.5, original Create Fly 6.0.9-1, and published CrankShaft 1.5.9+mc26.2. Focused mixer placement and resource reload also pass with CrankShaft 1.5.10-dev.2+mc26.2; other newer dependency versions have not been runtime-tested.
 
