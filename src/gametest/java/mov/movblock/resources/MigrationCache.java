@@ -3,6 +3,7 @@ package mov.movblock.resources;
 import static mov.movblock.resources.ContentHash.sha256;
 import static mov.movblock.resources.ContentHash.text;
 
+import mov.movblock.bytecode.InstanceMigrationCompiler;
 import org.objectweb.asm.ClassReader;
 import org.objectweb.asm.commons.ClassRemapper;
 import org.objectweb.asm.tree.ClassNode;
@@ -34,6 +35,7 @@ final class MigrationCache {
         for (Class<?> compiler :
                 List.of(
                         JarMigration.class,
+                        InstanceMigrationCompiler.class,
                         ClassReader.class,
                         ClassNode.class,
                         ClassRemapper.class,

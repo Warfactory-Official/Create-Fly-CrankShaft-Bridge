@@ -40,8 +40,11 @@ public final class EngineTakeover {
             Set.of(
                     "FlwLibLinkImpl",
                     "FlwLibXplatImpl",
+                    "mixin/ModelPartAccessor",
+                    "mixin/PoseStackMixin",
                     "extension/PoseStackExtension",
                     "compat/IrisCompat",
+                    "compat/OptifineCompat",
                     "compat/IrisCompat$Internals");
 
     public static boolean retainedImplementation(String name) {

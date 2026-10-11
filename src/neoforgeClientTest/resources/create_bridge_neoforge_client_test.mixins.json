@@ -1,0 +1,7 @@
+{
+  "required": true,
+  "package": "mov.movblock.clienttest.mixin",
+  "compatibilityLevel": "JAVA_25",
+  "client": ["HeadlessWindowMixin", "ClientModLoaderMixin"],
+  "injectors": {"defaultRequire": 1}
+}

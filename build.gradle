@@ -19,6 +19,8 @@ repositories {
     maven {
         url = 'https://maven.fabricmc.net/'
     }
+    maven { url = 'https://maven.neoforged.net/releases' }
+    maven { url = 'https://libraries.minecraft.net' }
     maven {
         url = 'https://repo.warfactory.co/releases'
         content {
@@ -33,7 +35,21 @@ java {
 }
 
 sourceSets {
-    clientTest
+    neoforgeClientTest {
+        java.srcDir 'src/clientTestShared/java'
+        compileClasspath += files(providers.gradleProperty('neoClientClasspathFile').map { file(it).readLines() }.orElse([]))
+        compileClasspath += files(providers.gradleProperty('neoCrankshaftJar').orElse(''))
+        compileClasspath += files(providers.gradleProperty('adaptedEngineJar').orElse(''))
+    }
+    neoforge {
+        compileClasspath += sourceSets.main.output
+        runtimeClasspath += sourceSets.main.output
+    }
+    neoforgeTest {
+        compileClasspath += sourceSets.main.output + sourceSets.neoforge.output
+        runtimeClasspath += sourceSets.main.output + sourceSets.neoforge.output
+    }
+    clientTest { java.srcDir 'src/clientTestShared/java' }
     gametest {
         compileClasspath += sourceSets.main.output
         runtimeClasspath += sourceSets.main.output
@@ -41,12 +57,20 @@ sourceSets {
 }
 
 configurations {
+    shrinker
+    neoforgeImplementation.extendsFrom implementation
+    neoforgeTestImplementation.extendsFrom neoforgeImplementation, testImplementation
+    neoforgeTestRuntimeOnly.extendsFrom testRuntimeOnly
     gametestImplementation.extendsFrom implementation
     gametestCompileOnly.extendsFrom compileOnly
     gametestRuntimeOnly.extendsFrom runtimeOnly
 }
 
 dependencies {
+    shrinker 'com.guardsquare:proguard-base:7.10.0'
+    testImplementation sourceSets.gametest.output
+    neoforgeCompileOnly "net.neoforged.fancymodloader:loader:${neo_loader_version}"
+    neoforgeTestImplementation "net.neoforged.fancymodloader:loader:${neo_loader_version}"
     compileOnly 'org.joml:joml:1.10.8'
     compileOnly "net.fabricmc:fabric-loader:${loader_version}"
     runtimeOnly "net.fabricmc:fabric-loader:${loader_version}"
@@ -73,6 +97,77 @@ dependencies {
             .orElse([]))
 }
 
+tasks.named('jar', Jar) {
+    archiveClassifier = 'dev'
+    from sourceSets.neoforge.output
+    manifest.attributes('FMLModType': 'LIBRARY', 'Automatic-Module-Name': 'mov.movblock.bridge')
+}
+
+def productionJar = layout.buildDirectory.file("libs/${project.name}-${project.version}.jar")
+def shrinkReports = layout.buildDirectory.dir('reports/shrinker')
+def shrinkLibraries = files(configurations.compileClasspath, configurations.neoforgeCompileClasspath)
+def shrinkJava = javaToolchains.launcherFor { languageVersion = JavaLanguageVersion.of(25) }
+
+tasks.register('minifyJar', JavaExec) {
+    group = 'build'
+    description = 'Shrink and obfuscate the universal production jar.'
+    dependsOn tasks.named('jar')
+    classpath = configurations.shrinker
+    mainClass = 'proguard.ProGuard'
+    javaLauncher = shrinkJava
+    maxHeapSize = '2g'
+    inputs.file 'proguard.pro'
+    inputs.file tasks.named('jar', Jar).flatMap { it.archiveFile }
+    inputs.files shrinkLibraries
+    inputs.dir shrinkJava.map { it.metadata.installationPath.dir('jmods') }
+    outputs.file productionJar
+    outputs.dir shrinkReports
+    doFirst {
+        def reports = shrinkReports.get().asFile
+        reports.mkdirs()
+        args = ['@' + file('proguard.pro').absolutePath,
+                '-injars', tasks.named('jar', Jar).get().archiveFile.get().asFile.absolutePath,
+                '-outjars', productionJar.get().asFile.absolutePath,
+                '-printmapping', new File(reports, 'mapping.txt').absolutePath,
+                '-printusage', new File(reports, 'removed.txt').absolutePath,
+                '-printseeds', new File(reports, 'entrypoints.txt').absolutePath]
+        shrinkLibraries.files.sort().each { library ->
+            args '-libraryjars', library.absolutePath + '(!module-info.class)'
+        }
+        def jmods = shrinkJava.get().metadata.installationPath.dir('jmods').asFile
+        fileTree(jmods).matching { include '*.jmod' }.files.sort().each { module ->
+            args '-libraryjars', module.absolutePath + '(!**.jar;!module-info.class)'
+        }
+    }
+}
+
+tasks.named('assemble') { dependsOn tasks.named('minifyJar') }
+
+tasks.register('neoforgeClientTestJar', Jar) {
+    archiveClassifier = 'neoforge-client-test'
+    from(sourceSets.neoforgeClientTest.output) { exclude 'mov/movblock/clienttest/boot/**' }
+}
+
+tasks.register('neoforgeClientTestBootstrapJar', Jar) {
+    archiveClassifier = 'neoforge-client-test-bootstrap'
+    from(sourceSets.neoforgeClientTest.output) { include 'mov/movblock/clienttest/boot/**' }
+}
+
+tasks.named('sourcesJar', Jar) { from sourceSets.neoforge.allSource }
+
+tasks.register('neoforgeTest', Test) {
+    maxHeapSize = '3g'
+    workingDir = layout.buildDirectory.dir('neoforge-tests').get().asFile
+    doFirst { workingDir.mkdirs() }
+    testClassesDirs = sourceSets.neoforgeTest.output.classesDirs
+    classpath = sourceSets.neoforgeTest.runtimeClasspath
+    useJUnitPlatform()
+    jvmArgs '--enable-native-access=ALL-UNNAMED'
+    if (project.hasProperty('adaptedJar')) systemProperty 'bridge.adaptedJar', project.adaptedJar
+    if (project.hasProperty('neoCrankshaftJar')) systemProperty 'bridge.neoCrankshaftJar', project.neoCrankshaftJar
+    if (project.hasProperty('adaptedAddonDirectory')) systemProperty 'bridge.adaptedAddonDirectory', project.adaptedAddonDirectory
+}
+
 tasks.register('clientTestJar', Jar) {
     description = 'Package the isolated client GameTest mod.'
     archiveClassifier = 'client-test'
@@ -97,18 +192,36 @@ tasks.register('gametestJar', Jar) {
 tasks.register('verifyProductionArtifacts') {
     group = 'verification'
     description = 'Reject development tooling or references in production jars and sources.'
-    def artifacts = [tasks.named('jar', Jar), tasks.named('sourcesJar', Jar)]
-    dependsOn artifacts
-    inputs.files(artifacts.collect { it.flatMap { task -> task.archiveFile } })
+    def artifacts = [tasks.named('jar', Jar).flatMap { it.archiveFile },
+                     tasks.named('sourcesJar', Jar).flatMap { it.archiveFile }, productionJar]
+    dependsOn tasks.named('jar'), tasks.named('sourcesJar'), tasks.named('minifyJar')
+    inputs.files artifacts
     doLast {
         def packages = ['cli', 'audit', 'diagnostics', 'clienttest'].collect {
             "mov/movblock/${it}/"
         }
         def developmentReferences = ['org/junit/', 'java/lang/instrument/', 'fixture/']
+        developmentReferences += ['JarMigration', 'MigrationCache', 'ContentHash'].collect {
+            "mov/movblock/resources/${it}"
+        }
         def scalarFixture = 'mov/movblock/bytecode/ScalarMigrationCompiler'
         artifacts.each { artifact ->
-            def path = artifact.get().archiveFile.get().asFile
+            def path = artifact.get().asFile
             new ZipFile(path).withCloseable { jar ->
+                if (path != tasks.named('sourcesJar', Jar).get().archiveFile.get().asFile) {
+                    def required = [
+                        'fabric.mod.json',
+                        'mov/movblock/bootstrap/BridgeBootstrap.class',
+                        'mov/movblock/neoforge/NeoForgeBridge.class',
+                        'mov/movblock/neoforge/ReceiverVerifierProcessor.class',
+                        'META-INF/services/net.neoforged.neoforgespi.locating.IModFileReader',
+                        'META-INF/services/net.neoforged.neoforgespi.transformation.ClassProcessor'
+                    ]
+                    def missing = required.findAll { jar.getEntry(it) == null }
+                    if (!missing.empty) {
+                        throw new GradleException("Missing loader entrypoints in ${path.name}: ${missing}")
+                    }
+                }
                 jar.stream().filter { !it.directory }.forEach { entry ->
                     def content = jar.getInputStream(entry).withCloseable {
                         new String(it.readAllBytes(), StandardCharsets.ISO_8859_1)
@@ -132,6 +245,7 @@ tasks.register('verifyProductionArtifacts') {
 
 tasks.named('check') {
     dependsOn tasks.named('verifyProductionArtifacts')
+    dependsOn tasks.named('neoforgeTest')
 }
 
 tasks.register('stageClientTestDependencies', Copy) {
@@ -286,6 +400,26 @@ tasks.register('verifyIssue8', JavaExec) {
                 '--output', directory.resolve('migrated').toString()
         (addons + nested).each {
             args '--input', it.toString()
+        }
+    }
+}
+
+tasks.register('verifyMinifiedCorpus', JavaExec) {
+    group = 'verification'
+    description = 'Compare every pinned Fabric class emitted by the minified and source compilers.'
+    dependsOn tasks.named('minifyJar'), tasks.named('verifyIssue8')
+    classpath = sourceSets.gametest.runtimeClasspath
+    mainClass = 'mov.movblock.cli.MinifiedCorpusMain'
+    maxHeapSize = '3g'
+    doFirst {
+        def corpus = new JsonSlurper().parse(file('compatibility/issue-8.json'))
+        def directory = layout.buildDirectory.dir('compatibility/issue-8').get().asFile
+        args productionJar.get().asFile.absolutePath,
+                shrinkReports.get().file('mapping.txt').asFile.absolutePath,
+                new File(directory, corpus.target.filename).absolutePath,
+                file(project.createJar).absolutePath
+        (corpus.addons + corpus.nested).each {
+            args new File(directory, it.filename).absolutePath
         }
     }
 }

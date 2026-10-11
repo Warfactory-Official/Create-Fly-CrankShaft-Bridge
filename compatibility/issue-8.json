@@ -13,9 +13,9 @@
   "addons": [
     {
       "repo": "chaevsfe/Blocks-And-Bogies",
-      "filename": "BlocksAndBogies-1.0.8-fly.26.2-beta.5+fabric-mc26.2.jar",
-      "url": "https://github.com/chaevsfe/Blocks-And-Bogies/releases/download/1.0.8-fly.26.2-beta.5/BlocksAndBogies-1.0.8-fly.26.2-beta.5%2Bfabric-mc26.2.jar",
-      "sha256": "a753bf4d91849333883c3e9cb0234f854634d94b139e53fb4a0b0b6871751421"
+      "filename": "BlocksAndBogies-1.0.8+fly-mc26.2.jar",
+      "url": "https://github.com/chaevsfe/Blocks-And-Bogies/releases/download/1.0.8%2Bfly-mc26.2/BlocksAndBogies-1.0.8%2Bfly-mc26.2.jar",
+      "sha256": "15e3245711afaea00be02d94c3f96c889d0b35737c17cae337546c8a1f71950f"
     },
     {
       "repo": "chaevsfe/Create-Bits-n-Bobs",
@@ -62,10 +62,10 @@
       "sha256": "7077b4314b9f3fa9a1602ddf6fc05f8280367ae9b189036055a2ac6b8d0310fb"
     },
     {
-      "parent": "CreateBitsnBobs-2.3.2.1+fly-mc26.2.jar",
-      "entry": "META-INF/jars/CreateReiViewer-1.0.1+fly-mc26.2.jar",
-      "filename": "CreateReiViewer-1.0.1+fly-mc26.2.jar",
-      "sha256": "137696d6ac87ff23c69050759cdc040c9612121d6cbfc5073bb85ff215c67f1a"
+      "parent": "BlocksAndBogies-1.0.8+fly-mc26.2.jar",
+      "entry": "META-INF/jars/CreateReiViewer-1.0.2+fly-mc26.2.jar",
+      "filename": "CreateReiViewer-1.0.2+fly-mc26.2.jar",
+      "sha256": "563984a3e04675f10ee2bdb4a8e3e7c8ae49eea40ee76e39ba6fd112a0b25428"
     }
   ],
   "unavailable": [

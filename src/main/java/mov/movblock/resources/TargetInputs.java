@@ -19,15 +19,20 @@ public final class TargetInputs {
     public static void read(ClassIndex classes, Path target) throws IOException {
         classes.read(target);
         try (ZipFile jar = new ZipFile(target.toFile())) {
+            String metadataPath =
+                    jar.getEntry("fabric.mod.json") != null
+                            ? "fabric.mod.json"
+                            : "META-INF/jarjar/metadata.json";
+            if (jar.getEntry(metadataPath) == null) return;
             Map<?, ?> metadata;
-            try (var stream = jar.getInputStream(jar.getEntry("fabric.mod.json"))) {
+            try (var stream = jar.getInputStream(jar.getEntry(metadataPath))) {
                 metadata =
                         (Map<?, ?>)
                                 MetadataJson.read(
                                         new String(stream.readAllBytes(), StandardCharsets.UTF_8));
             }
             for (Object value : jars(metadata)) {
-                String path = (String) ((Map<?, ?>) value).get("file");
+                String path = nestedPath(value);
                 try (var stream = jar.getInputStream(jar.getEntry(path))) {
                     nested(classes, stream.readAllBytes(), target + "!" + path);
                 }
@@ -43,7 +48,8 @@ public final class TargetInputs {
                 String name = entry.getName();
                 if (name.endsWith(".class") && !name.startsWith("META-INF/versions/")) {
                     classes.add(jar.readAllBytes(), origin + "!" + name);
-                } else if (name.equals("fabric.mod.json")) {
+                } else if (name.equals("fabric.mod.json")
+                        || name.equals("META-INF/jarjar/metadata.json")) {
                     metadata =
                             (Map<?, ?>)
                                     MetadataJson.read(
@@ -54,9 +60,14 @@ public final class TargetInputs {
             }
         }
         for (Object value : jars(metadata)) {
-            String path = (String) ((Map<?, ?>) value).get("file");
+            String path = nestedPath(value);
             nested(classes, children.get(path), origin + "!" + path);
         }
+    }
+
+    private static String nestedPath(Object value) {
+        Map<?, ?> entry = (Map<?, ?>) value;
+        return (String) entry.get(entry.containsKey("file") ? "file" : "path");
     }
 
     private static List<?> jars(Map<?, ?> metadata) {

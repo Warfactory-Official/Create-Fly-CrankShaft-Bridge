@@ -4,7 +4,16 @@ import java.util.List;
 import java.util.Map;
 
 public final class MigrationPreparation {
+    private final boolean adapted;
     private Map<String, List<String>> clientBehaviourRelocations = Map.of();
+
+    public MigrationPreparation() {
+        this(false);
+    }
+
+    public MigrationPreparation(boolean adapted) {
+        this.adapted = adapted;
+    }
 
     public Map<String, List<String>> clientBehaviourRelocations() {
         return clientBehaviourRelocations;
@@ -13,7 +22,7 @@ public final class MigrationPreparation {
     public ClassIndex prepare(ClassIndex original) {
         ClassIndex prepared = new ClassIndex();
         EngineTakeover takeover = new EngineTakeover();
-        PlatformAdapters platform = new PlatformAdapters();
+        PlatformAdapters platform = new PlatformAdapters(adapted);
         GuiRendererRegistrations gui = new GuiRendererRegistrations();
         ClientBehaviourRelocation behaviours = new ClientBehaviourRelocation(original);
         clientBehaviourRelocations = behaviours.contracts();

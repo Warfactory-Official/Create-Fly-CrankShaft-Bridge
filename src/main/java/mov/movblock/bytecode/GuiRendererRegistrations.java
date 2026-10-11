@@ -122,6 +122,15 @@ public final class GuiRendererRegistrations {
                     Arrays.stream(body.instructions.toArray())
                             .filter(node -> node.getOpcode() >= 0)
                             .toArray(AbstractInsnNode[]::new);
+            // Only factories replacing Create's duplicate registrations need this proof.
+            if (Arrays.stream(code)
+                    .noneMatch(
+                            node ->
+                                    node instanceof TypeInsnNode allocation
+                                            && allocation.getOpcode() == Opcodes.NEW
+                                            && DUPLICATES.contains(allocation.desc))) {
+                continue;
+            }
             if (code.length != 4
                     || !(code[0] instanceof TypeInsnNode allocation)
                     || allocation.getOpcode() != Opcodes.NEW

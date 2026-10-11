@@ -1,10 +1,46 @@
 # Create Fly CrankShaft Bridge
 
-Fabric 26.2 addon that migrates original Create Fly and its addons to CrankShaft at startup. It rewrites bytecode to native instance storage without per-frame instance writers or instance wrapper objects.
+Minecraft 26.2 addon that migrates Create Fly on Fabric, or Create: Adapted on NeoForge, and their addons to CrankShaft at startup. It rewrites bytecode to native instance storage without per-frame instance writers or instance wrapper objects.
 
-An isolated client smoke test passes with seven released addons. The addon installs demand-driven streams before class tweakers and Mixin bootstrap. It checks requested class constant pools and affected inheritance, plans native storage for the necessary modules, and validates each transformed class before definition. Unsupported affected code fails when requested. Broader gameplay and addon functionality remain unverified.
+Use `create-fly-crankshaft-bridge-1.1.0.jar` on either loader. It includes Fabric's language-adapter bootstrap and NeoForge's early loader services; each loader discovers its own entrypoints. Install one copy with the Create and CrankShaft builds for your loader.
 
-Runtime dependencies accept Fabric Loader 0.19.5 or newer and CrankShaft 1.5.9+mc26.2 or newer. Bootstrap checks the actual Loader structure and installation phase; migration checks the installed CrankShaft class and member contracts. Build dependencies and regression fixtures pin Loader 0.19.5, original Create Fly 6.0.9-1, and published CrankShaft 1.5.9+mc26.2. Focused mixer placement and resource reload also pass with CrankShaft 1.5.10-dev.2+mc26.2; other newer dependency versions have not been runtime-tested.
+The Fabric client smoke test passes with seven released addons. The addon installs demand-driven streams before class tweakers and Mixin bootstrap. It checks requested class constant pools and affected inheritance, plans native storage for the necessary modules, and validates each transformed class before definition. Unsupported affected code fails when requested. Broader gameplay and addon functionality remain unverified.
+
+Runtime dependencies accept Fabric Loader 0.19.5 or newer and CrankShaft 1.5.9+mc26.2 or newer. Bootstrap checks the actual Loader structure and installation phase; migration checks the installed CrankShaft class and member contracts. Build dependencies and regression fixtures pin Loader 0.19.5, original Create Fly 6.0.9-1, and published CrankShaft 1.5.9+mc26.2. Focused mixer placement and resource reload also pass with CrankShaft 1.5.10-dev.2+mc26.2, and the refreshed addon scene passes with 1.6.0+mc26.2; other newer dependency versions have not been runtime-tested.
+
+## Create: Adapted on NeoForge
+
+Use `create-fly-crankshaft-bridge-1.1.0.jar` with Create: Adapted and NeoForge CrankShaft. Keep the official Create asset jar in `create_original/`, following Adapted's normal installation instructions. Original mod jars and external assets are not modified.
+
+The NeoForge entrypoint is an early loader service. It replaces Adapted's bundled Flywheel during discovery, updates renderer dependencies before resolution, and supplies migrated classes/resources through NeoForge's standard mod-content implementation. Both the older Flywheel namespace and the isolated `create_flywheel` namespace are recognized. Helpers retain their implementations where needed; resource and renderer caches use CrankShaft's lifecycle, and level caches are invalidated on world unload. Adapted's reversed-Z material convention is preserved. Isolated releases retain real CrankShaft API references, including optional integrations without a renderer dependency. Unisolated Flywheel references are migrated only for modules declaring that dependency.
+
+Verified inputs on 2026-10-11/12:
+
+| Component | Version |
+| --- | --- |
+| Minecraft / NeoForge / FML | 26.2 / 26.2.0.88 / 11.0.16 |
+| Create: Adapted | 1.31 (`6.0.11-adapted-1.31`) |
+| CrankShaft NeoForge | 1.5.9+mc26.2 |
+| Official Create assets | 1.21.1-6.0.10 |
+| [Diesel Generators Adapted](https://www.curseforge.com/minecraft/mc-mods/create-diesel-generators-adapted/files/8879067) | 26.2-1.3.15-adapted-0.605 |
+| [Crafts & Additions: Adapted](https://www.curseforge.com/minecraft/mc-mods/create-crafts-additions-adapted/files/8993755) | 26.2-1.7.0-adapted-0.16 |
+| [Connected (Adapted)](https://www.curseforge.com/minecraft/mc-mods/create-connected-adapted/files/9038365) | 1.3.3-adapted-26.2-0.7 |
+
+The full Create/addon corpus emits and validates 4,107 classes. Isolated OpenGL and Vulkan client tests on Windows, JDK 25, and an RTX 5090 pass startup, eight native block-entity visuals, resource reload, cache invalidation, world unload, and shutdown. Samples include a motor, shaft, cogwheel, both water wheels, an alternator, a diesel engine, and a parallel gearbox. These checks establish selected sample functionality, not pixel parity, frame time, working trains/contraptions, every addon machine, or Iris shaderpack compatibility.
+
+For Vulkan with FML 11.0.16, set `earlyWindowControl = false` in `config/fml.toml`. Its early OpenGL window otherwise causes `GLFW error 65540` when Minecraft creates a Vulkan surface. A CrankShaft-only control reproduces the failure without Create or this bridge. The isolated launcher disables that early window and requires the selected CrankShaft backend to remain active before and after reload.
+
+Build the universal production jar and run the Fabric regression suite plus the supplied Adapted corpus:
+
+```powershell
+.\gradlew.bat build -PcreateJar=<Create-Fly.jar> -PadaptedJar=<Create-Adapted.jar> -PadaptedAddonDirectory=<addon-directory> -PneoCrankshaftJar=<CrankShaft-NeoForge.jar>
+```
+
+Without the input properties, the artifact-backed corpus test is skipped. Production packaging checks still run, require both loader entrypoints, and reject diagnostic/test code in the production jar and sources.
+
+`scripts/Run-NeoForgeClientTest.ps1` builds the separate client-test jars and launches an isolated profile from an installed NeoForge production version JSON and library/native directories. Supply `-CreateJar`, `-CrankshaftJar`, `-OriginalCreateJar`, the three `-AddonJars`, `-VersionJson`, `-LibraryDirectory`, and `-AssetDirectory`; `-AssetIndex` overrides the index name when using an existing Gradle asset cache. `-GraphicsBackend` selects `opengl` or `vulkan`. Each run retains its input hashes, launch arguments, exit status, logs, and world in a distinct build directory. The test requires an isolated Adapted release such as 1.31. Dedicated-server behavior and newer dependency versions have not been runtime-tested.
+
+Both client-test launchers keep Minecraft's GLFW window hidden, force windowed mode, and disable pause on focus loss. NeoForge starts through a headless entrypoint, disables the early loading window, and reports startup and mod-loading failures to the console. Fabric disables its error GUI. Required test-only mixins suppress the window-show call, and both harnesses reject a visible window. On 2026-10-12, identical copies of the universal production jar passed both hidden Vulkan clients, including native visuals, resource reload, world unload, and shutdown. The Fabric run used CrankShaft 1.6.0 and Recipe Viewer 1.0.2; the NeoForge run used CrankShaft 1.5.9 with the Adapted inputs above.
 
 ## Implemented
 
@@ -36,6 +72,10 @@ Runtime dependencies accept Fabric Loader 0.19.5 or newer and CrankShaft 1.5.9+m
 
 `InstanceMigrationCompiler` joins layout, seed, object-state, field, and namespace changes and exposes a reusable session for individual class emission. `DemandMigration` supplies the production loader and mod-root streams. `JarMigration` remains the offline replacement-jar tool. Mixin config/target evidence stays early because constructor proofs need it before ordinary classes are defined. Unused classes in unrelated modules are not read; classes in a demanded module are analyzed together for writer/layout consistency, and only requested affected classes are emitted.
 
+Resource views report migrated sizes lazily, so directory walks and file-type checks do not compile class bodies. Readable entry URIs export migrated bytes to temporary files on demand; the mod root's URI identifies the original enclosing jar for the loader. Exports are cached until the view closes and are removed during shutdown. Construction and parser failures retain cleanup errors as suppressed exceptions. The JSON reader's constructor and methods are resolved once per selected reader type.
+
+Fabric replaces `URLClassLoader.ucp` through the startup-only `UrlClassPathSwap` helper to keep Knot's existing parent loader and resource lookups consistent. The helper resolves `sun.misc.Unsafe` and the field offset once, obtains the new classpath from a plain `URLClassLoader`, and publishes it with an atomic exchange. The temporary loader receives the retired classpath and closes it through try-with-resources. No reflective construction of Fabric's private loader is needed. This integration fails with `--sun-misc-unsafe-memory-access=deny`; it remains dependent on the JDK field layout.
+
 The instance compiler shares constructor initialization, contract checks, and class emission through `MigrationCompiler`, keeping its pass ordering explicit. Scalar-only fixtures reuse these passes through a compiler entrypoint in the test source set. `MethodFlow` provides shared structural boundaries for pointer reuse, publication coalescing, and transform matching, while each pass owns its callback and storage rules. These abstractions run during migration and introduce no runtime instance wrappers or dispatch.
 
 The original-jar audit analyzes all 10 instance writers, normalizes all 10 registered layouts, and derives 62 native field mappings. The static audit and generated bytecode checks are complemented by the client test described below; neither establishes compatibility with untested addon code paths.
@@ -46,7 +86,13 @@ JDK 25 is required. Fabric already supplies the ASM runtime; the addon does not 
 
 Java sources use four-space indentation, explicit imports, and Spotless with the Google Java formatter's AOSP style. `build` includes formatting checks; run `spotlessApply` to apply the format. `.editorconfig` defines whitespace conventions for the remaining project files.
 
-CLI entrypoints, audit reports, and the runtime bytecode capture agent live in `src/gametest/`. The `audit`, `migrate`, and `verifyIssue8` tasks use that development classpath. `gametestJar` packages the tools, and `runtimeDumpAgentJar` packages only the capture agent. Client scene tests remain in `src/clientTest/`. Production jars and sources contain only `main`; `build` checks that development packages, references, and entrypoints are absent. Production startup retains fail-fast conversion and linkage validation without audit reports or diagnostic timing output.
+CLI entrypoints, audit reports, and the runtime bytecode capture agent live in `src/gametest/`. The `audit`, `migrate`, and `verifyIssue8` tasks use that development classpath. `gametestJar` packages the tools, and `runtimeDumpAgentJar` packages only the capture agent. Client scene tests remain in `src/clientTest/`. The production jar and sources contain `main` and `neoforge`; `build` requires both loader entrypoints and checks that development packages, references, and entrypoints are absent. Production startup retains fail-fast conversion and linkage validation without audit reports or diagnostic timing output.
+
+`build` produces the shrunk, optimized, obfuscated universal jar through `minifyJar` and ProGuard 7.10.0. Loader entrypoints and the runtime methods referenced by generated class files keep their names. Source line numbers are retained for retracing; generic signatures, annotations, and enclosing-class metadata are removed from the bridge's own classes. `build/reports/shrinker/mapping.txt` records the matching names and line mappings, and `removed.txt` lists deleted code. Retain the mapping with each distributed jar. The `-dev.jar` is the unminified development artifact; packaged development tools require that jar rather than the obfuscated production jar.
+
+Offline jar generation, migration-cache persistence, and hashing live in `src/gametest/java/mov/movblock/resources/`. Only the shared emitted-class validator remains in production. The `verifyMinifiedCorpus` task compares the packaged compiler against the source compiler across the pinned Fabric inputs. It compares generated instructions and members while normalizing added scratch-local numbering and excluding debug/frame metadata; original source locals remain fixed.
+
+The 2026-10-12 size pass reduced the universal jar from 317,243 to 268,951 bytes (15.2%). Uncompressed class data fell from 525,922 to 423,286 bytes (19.5%); the icon was unchanged. The minified compiler passed the 8,055-class Fabric comparison, all 84 source tests passed, and the final jar passed both isolated Vulkan clients through reload and shutdown. These checks cover the pinned corpus and selected runtime scenes, not every possible addon or dependency version.
 
 ```powershell
 .\gradlew.bat build
@@ -79,13 +125,13 @@ The seven top-level addons have passed combined migration and bytecode validatio
 | --- | --- |
 | Steam 'n Rails | 1.7.2-fly.26.2-beta.16 |
 | Bits 'n Bobs | 2.3.2.1+fly-mc26.2 |
-| Blocks & Bogies | 1.0.8-fly.26.2-beta.5 |
+| Blocks & Bogies | 1.0.8+fly-mc26.2 |
 | Connected | 1.3.2-fly.26.2-beta.12 |
 | Crafts & Additions | 1.7.0-fly.26.2-beta.13 |
 | Diesel Generators | 1.3.15.1+fly-mc26.2 |
 | Power Grid | 0.6.2.1+fly-mc26.2 |
 
-Including the selected bundled consumers, the static audit checks 833 consumer classes with zero reported blockers. Combined replacement generation validates 8,050 emitted classes and writes 60,180 resources across ten jars. These static checks establish conversion coverage for these binaries. Offline `audit` and `migrate` inspect explicitly supplied jars; they do not perform Fabric's nested-mod version resolution. The corpus explicitly selects Recipe Viewer 1.0.1, rather than indexing both bundled versions with duplicate classes. Runtime discovery operates on Fabric's resolved mod containers and was exercised in the client test.
+Including the selected bundled consumers, the static audit checks 833 consumer classes with zero reported blockers. Combined replacement generation validates 8,055 emitted classes and writes 60,180 resources across ten jars. These static checks establish conversion coverage for these binaries. Offline `audit` and `migrate` inspect explicitly supplied jars; they do not perform Fabric's nested-mod version resolution. The corpus explicitly selects Recipe Viewer 1.0.2 from Blocks & Bogies, rather than indexing both bundled versions with duplicate classes. Runtime discovery operates on Fabric's resolved mod containers and was exercised in the client test. Recipe Viewer's additional renderer factories are preserved; only its basin burner and sandpaper replacements are verified before removing Create's duplicate registrations.
 
 Enchantment Industry and Dragons Plus have no release assets in the issue's linked repositories as of 2026-10-08 and are not covered by this corpus. Ponder Menu's reported crash in certain ponder scenes is also not covered by static namespace conversion.
 
@@ -142,7 +188,11 @@ The client run exposed and drove fixes for three defects that static conversion 
 
 The Vulkan run exposed two additional defects. Create's glowing vertex shader omitted the ENTITY format's `UV1` declaration; Minecraft's Vulkan input rebinder compacted the remaining locations, assigning a floating-point normal to the integer light-coordinate attribute. Resource migration supplies the missing declaration. Recipe Viewer also registered two GUI renderer factories already allocated by Create's GUI Mixin; Fabric overwrote the entries without closing the discarded projection buffers. Migration verifies the matching factories and removes Create's two redundant allocations, preserving Recipe Viewer's renderer-refresh support.
 
-The regression build passes with the original Create jar supplied. `verifyIssue8` validates 8,050 emitted classes and 60,180 resources with zero blockers. On 2026-10-09, the expanded client scene passed on Vulkan indirect with validation enabled, including startup, per-addon native visuals, resource reload, optimization checks, runtime bytecode capture, and shutdown. Both full-terrain mesh lanes also passed with Sodium and NTM, including actual opaque mesh draws and both machine body assertions. Both Vulkan runs reported zero spec violations, including during shutdown.
+The regression build passes with the original Create jar supplied. `verifyIssue8` validates 8,055 emitted classes and 60,180 resources with zero blockers. On 2026-10-09, the expanded client scene passed on Vulkan indirect with validation enabled, including startup, per-addon native visuals, resource reload, optimization checks, runtime bytecode capture, and shutdown. Both full-terrain mesh lanes also passed with Sodium and NTM, including actual opaque mesh draws and both machine body assertions. Both Vulkan runs reported zero spec violations, including during shutdown.
+
+On 2026-10-12, the refreshed corpus with Blocks & Bogies 1.0.8+fly-mc26.2 and its bundled Recipe Viewer 1.0.2 passed the isolated Vulkan indirect client test using CrankShaft 1.6.0+mc26.2. Startup, addon samples, folding-door animation, resource reload, and shutdown passed with zero Vulkan validation violations. This run used Create and the seven pinned addons; it did not include NTM, Sodium, or Iris.
+
+The JDK 25 resource and lifecycle refactors passed 81 common/Fabric tests and two NeoForge tests, including the 4,107-class Adapted corpus. The 8,055-class Fabric corpus also passed. The rebuilt universal jar passed both isolated Vulkan clients through resource reload, world unload, and shutdown; the Fabric validation run reported zero Vulkan spec violations.
 
 The hot-path pass moves the folding door's four repeated receiver checks to its final receiver field assignment. Across the pinned addon corpus, all five remaining validation calls are in constructors, with none in update methods. OpenGL and Vulkan client runs open and close the folding door before and after reload; captured definitions after Mixin confirm one constructor check and no update check. Regression fixtures verify that repeated checked-field reads retain their original instructions and locals, unknown implementations are rejected at assignment, and nullable fields keep their original call-time failure. Mutable fields and unproven Mixin targets retain call checks. These instruction checks do not establish frame-time gains.
 

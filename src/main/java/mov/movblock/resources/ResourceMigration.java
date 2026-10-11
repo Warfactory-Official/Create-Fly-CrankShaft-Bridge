@@ -17,7 +17,8 @@ public final class ResourceMigration {
     enum Kind {
         MIXIN,
         REFMAP,
-        TWEAKER
+        TWEAKER,
+        TRANSFORMER
     }
 
     public static final String SHADERS = "assets/flywheel/flywheel/";
@@ -128,6 +129,9 @@ public final class ResourceMigration {
             Map<String, Object> metadata = object(MetadataJson.read(text));
             if (kind == Kind.MIXIN) {
                 String prefix = (String) metadata.getOrDefault("package", "");
+                metadata.put(
+                        "package",
+                        names.mapPackageName(prefix.replace('.', '/')).replace('/', '.'));
                 for (String section : List.of("mixins", "client", "server")) {
                     Object value = metadata.get(section);
                     if (value instanceof List<?> mixins) {
@@ -144,11 +148,14 @@ public final class ResourceMigration {
             }
             return MetadataJson.write(mapStrings(metadata)).getBytes(StandardCharsets.UTF_8);
         }
-        if (kind == Kind.TWEAKER) {
+        if (kind == Kind.TWEAKER || kind == Kind.TRANSFORMER) {
             StringBuilder output = new StringBuilder();
             for (String line : text.split("\\R", -1)) {
                 String[] tokens = line.strip().split("\\s+");
-                boolean retired = Arrays.stream(tokens).anyMatch(EngineTakeover::retired);
+                boolean retired =
+                        Arrays.stream(tokens)
+                                .map(token -> token.replace('.', '/'))
+                                .anyMatch(EngineTakeover::retired);
                 if (retired) {
                     continue;
                 }

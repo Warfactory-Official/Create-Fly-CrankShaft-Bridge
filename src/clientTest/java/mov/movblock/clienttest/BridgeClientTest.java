@@ -65,6 +65,13 @@ public final class BridgeClientTest implements FabricClientGameTest {
 
     @Override
     public void runTest(ClientGameTestContext context) {
+        context.runOnClient(
+                client -> {
+                    if (org.lwjgl.glfw.GLFW.glfwGetWindowAttrib(
+                                    client.getWindow().handle(), org.lwjgl.glfw.GLFW.GLFW_VISIBLE)
+                            != org.lwjgl.glfw.GLFW.GLFW_FALSE)
+                        throw new IllegalStateException("Client tests require a hidden window");
+                });
         context.runOnClient(client -> client.options.fov().set(70));
         if (Boolean.getBoolean("bridge.clientTest.visualInitialization")) {
             VisualInitializationScene.run(context);

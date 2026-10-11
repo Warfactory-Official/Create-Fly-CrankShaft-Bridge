@@ -2,6 +2,6 @@
   "required": true,
   "package": "mov.movblock.clienttest.mixin",
   "compatibilityLevel": "JAVA_25",
-  "client": ["GlMeshTerrainProbe", "VkMeshTerrainProbe", "NtmBodyControl", "NativeVisualStorageAccess", "HeadlampRenderProbe"],
+  "client": ["HeadlessWindowMixin", "GlMeshTerrainProbe", "VkMeshTerrainProbe", "NtmBodyControl", "NativeVisualStorageAccess", "HeadlampRenderProbe"],
   "injectors": {"defaultRequire": 1}
 }

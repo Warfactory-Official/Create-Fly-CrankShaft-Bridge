@@ -1,7 +1,6 @@
 package mov.movblock.bootstrap;
 
 import mov.movblock.resources.DemandMigration;
-import sun.misc.Unsafe;
 
 import java.lang.reflect.Field;
 import java.net.URL;
@@ -39,8 +38,8 @@ public final class KnotClasspathInstaller {
                 });
         var sources = migration.sources();
         Set<Path> seen = new HashSet<>();
-        URL[] next = new URL[urls.getURLs().length];
         URL[] previous = urls.getURLs();
+        URL[] next = new URL[previous.length];
         for (int index = 0; index < next.length; index++) {
             URL url = previous[index];
             if (url.getProtocol().equals("file")) {
@@ -55,22 +54,8 @@ public final class KnotClasspathInstaller {
         }
         if (!seen.equals(sources.keySet()))
             throw new IllegalStateException("Not every mod is present on Knot's classpath");
-        replacePath(urls, next);
+        UrlClassPathSwap.replace(urls, next);
         ((Map<?, ?>) field(delegate.getClass(), "metadataCache").get(delegate)).clear();
-    }
-
-    private static void replacePath(URLClassLoader urls, URL[] next) throws Exception {
-        var constructor = urls.getClass().getDeclaredConstructor(URL[].class);
-        constructor.setAccessible(true);
-        URLClassLoader replacement = (URLClassLoader) constructor.newInstance((Object) next);
-        Field unsafeField = Unsafe.class.getDeclaredField("theUnsafe");
-        unsafeField.setAccessible(true);
-        Unsafe unsafe = (Unsafe) unsafeField.get(null);
-        long offset = unsafe.objectFieldOffset(URLClassLoader.class.getDeclaredField("ucp"));
-        Object retired = unsafe.getObject(urls, offset);
-        unsafe.putObjectVolatile(urls, offset, unsafe.getObject(replacement, offset));
-        unsafe.putObjectVolatile(replacement, offset, retired);
-        replacement.close();
     }
 
     static Field field(Class<?> type, String name) throws ReflectiveOperationException {

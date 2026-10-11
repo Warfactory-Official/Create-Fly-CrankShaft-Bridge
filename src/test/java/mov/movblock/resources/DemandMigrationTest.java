@@ -1,6 +1,7 @@
 package mov.movblock.resources;
 
 import static org.junit.jupiter.api.Assertions.assertArrayEquals;
+import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
@@ -8,6 +9,8 @@ import mov.movblock.bytecode.NamespaceRemapper;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.condition.EnabledIfSystemProperty;
 import org.junit.jupiter.api.io.TempDir;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.ValueSource;
 import org.objectweb.asm.ClassReader;
 import org.objectweb.asm.ClassWriter;
 import org.objectweb.asm.Opcodes;
@@ -15,6 +18,7 @@ import org.objectweb.asm.tree.ClassNode;
 import org.objectweb.asm.tree.FieldInsnNode;
 import org.objectweb.asm.tree.MethodInsnNode;
 
+import java.io.IOException;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
@@ -25,6 +29,59 @@ import java.util.zip.ZipOutputStream;
 
 class DemandMigrationTest {
     @TempDir Path directory;
+
+    @ParameterizedTest
+    @ValueSource(booleans = {false, true})
+    void preservesConstructionFailureAndClosesEvenUnregisteredInputs(boolean failDuringIndexing)
+            throws Exception {
+        int[] closed = {0};
+        IllegalArgumentException original = new IllegalArgumentException("original failure");
+        class Input implements MigrationInput {
+            private final boolean first;
+
+            Input(boolean first) {
+                this.first = first;
+            }
+
+            @Override
+            public Path path() {
+                return directory.resolve(first ? "first.jar" : "second.jar");
+            }
+
+            @Override
+            public java.util.Set<String> entries() {
+                if (first && failDuringIndexing) throw original;
+                return java.util.Set.of();
+            }
+
+            @Override
+            public byte[] read(String name) {
+                throw new AssertionError("No class or resource should be demanded");
+            }
+
+            @Override
+            public Map<String, Object> metadata() {
+                if (first) throw original;
+                return Map.of();
+            }
+
+            @Override
+            public void close() throws IOException {
+                closed[0]++;
+                throw new IOException("close failure");
+            }
+        }
+        Input first = new Input(true);
+        Input second = new Input(false);
+        Path target = jar("target.jar", Map.of());
+        var failure =
+                assertThrows(
+                        IllegalArgumentException.class,
+                        () -> new DemandMigration(List.of(first, second), first.path(), target));
+        assertEquals(original, failure);
+        assertEquals(2, closed[0]);
+        assertEquals(2, failure.getSuppressed().length);
+    }
 
     @Test
     @EnabledIfSystemProperty(named = "bridge.createJar", matches = ".+")

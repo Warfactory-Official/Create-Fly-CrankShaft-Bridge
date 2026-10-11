@@ -43,6 +43,10 @@ public class CompositeFixture extends AbstractInstance {
         rotation.w = 0.25f;
     }
 
+    public void orientationFrom(Matrix4fc matrix) {
+        rotation.setFromUnnormalized(matrix);
+    }
+
     public CompositeFixture setTransform(Matrix4fc value) {
         pose.set(value);
         return this;

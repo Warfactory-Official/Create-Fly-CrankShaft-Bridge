@@ -28,6 +28,7 @@ import java.nio.charset.StandardCharsets;
 import java.nio.file.Path;
 import java.util.ArrayList;
 import java.util.Arrays;
+import java.util.Collection;
 import java.util.HashMap;
 import java.util.LinkedHashMap;
 import java.util.LinkedHashSet;
@@ -56,7 +57,7 @@ public final class DemandMigration implements AutoCloseable {
     private final Set<String> nativeResources;
     private ClassIndex nativeClasses;
     private InstanceMigrationCompiler.Session session;
-    private JarMigration.Validator validator;
+    private GeneratedClassValidator validator;
     private ReadOnlyParameters receiverProofs;
     private ClassLoader classLoader;
     private Predicate<String> classDefined = name -> false;
@@ -66,23 +67,42 @@ public final class DemandMigration implements AutoCloseable {
     private RuntimeException planningFailure;
 
     public DemandMigration(List<Path> mods, Path create, Path target) throws IOException {
+        this(jars(mods), create, target);
+    }
+
+    private static Collection<MigrationInput> jars(List<Path> mods) throws IOException {
+        List<MigrationInput> inputs = new ArrayList<>();
+        try {
+            for (Path path : mods) inputs.add(new JarInput(path));
+            return inputs;
+        } catch (IOException | RuntimeException failure) {
+            for (MigrationInput input : inputs) {
+                try {
+                    input.close();
+                } catch (IOException closing) {
+                    failure.addSuppressed(closing);
+                }
+            }
+            throw failure;
+        }
+    }
+
+    public DemandMigration(Collection<? extends MigrationInput> mods, Path create, Path target)
+            throws IOException {
         this.target = target;
         try {
-            for (Path path : mods) {
-                Source source = new Source(path.toAbsolutePath().normalize());
+            for (MigrationInput input : mods) {
+                Source source = new Source(input);
                 sources.put(source.path, source);
-                source.jar.stream()
+                source.input.entries().stream()
                         .filter(
                                 entry ->
-                                        entry.getName().endsWith(".class")
-                                                && !entry.getName()
-                                                        .startsWith("META-INF/versions/"))
+                                        entry.endsWith(".class")
+                                                && !entry.startsWith("META-INF/versions/"))
                         .forEach(
                                 entry ->
                                         owners.putIfAbsent(
-                                                entry.getName()
-                                                        .substring(0, entry.getName().length() - 6),
-                                                source));
+                                                entry.substring(0, entry.length() - 6), source));
             }
             this.create = sources.get(create.toAbsolutePath().normalize());
             try (ZipFile jar = new ZipFile(target.toFile())) {
@@ -92,13 +112,23 @@ public final class DemandMigration implements AutoCloseable {
             // here.
             for (Source source : sources.values()) source.inspectMixins();
         } catch (IOException | RuntimeException failure) {
-            close();
+            for (MigrationInput input : mods) {
+                try {
+                    input.close();
+                } catch (IOException closing) {
+                    failure.addSuppressed(closing);
+                }
+            }
             throw failure;
         }
     }
 
     public Map<Path, Source> sources() {
         return Map.copyOf(sources);
+    }
+
+    public Source source(Path path) {
+        return sources.get(path.toAbsolutePath().normalize());
     }
 
     public void installReceiverVerifier(ClassLoader loader) {
@@ -200,36 +230,34 @@ public final class DemandMigration implements AutoCloseable {
 
     private void include(Source source) throws IOException {
         if (!planned.add(source)) return;
-        if (source.jar.stream()
+        if (source.input.entries().stream()
                 .anyMatch(
                         entry ->
-                                entry.getName().startsWith("META-INF/versions/")
-                                        || entry.getName()
-                                                .matches("META-INF/[^/]+\\.(SF|RSA|DSA|EC)")))
+                                entry.startsWith("META-INF/versions/")
+                                        || entry.matches("META-INF/[^/]+\\.(SF|RSA|DSA|EC)")))
             throw new IllegalArgumentException(
                     "Signed or multi-release mod jars require explicit migration handling: "
                             + source.path);
         for (var entry :
-                source.jar.stream()
+                source.input.entries().stream()
                         .filter(
                                 entry ->
-                                        entry.getName().endsWith(".class")
-                                                && !entry.getName()
-                                                        .startsWith("META-INF/versions/"))
+                                        entry.endsWith(".class")
+                                                && !entry.startsWith("META-INF/versions/"))
                         .toList()) {
-            String name = entry.getName().substring(0, entry.getName().length() - 6);
+            String name = entry.substring(0, entry.length() - 6);
             if (EngineTakeover.retired(name)) continue;
-            byte[] bytes = source.raw(entry.getName());
+            byte[] bytes = source.raw(entry);
             if (classDefined.test(name.replace('/', '.'))
                     && !emitted.containsKey(names.getOrDefault(name, name))
                     && (needsClass(bytes)
                             || InstanceMigrationCompiler.requiresDefinitionRewrite(name)))
                 throw new IllegalStateException("Mod class loaded before migration: " + name);
             if (original.classes().containsKey(name)
-                    && !original.origin(name).equals(source.path + "!" + entry.getName()))
+                    && !original.origin(name).equals(source.path + "!" + entry))
                 throw new IllegalArgumentException("Duplicate demanded class: " + name);
             if (!original.classes().containsKey(name))
-                original.add(bytes, source.path + "!" + entry.getName());
+                original.add(bytes, source.path + "!" + entry);
             for (String dependency : ConstantPool.types(bytes)) {
                 Source owner = owners.get(dependency);
                 if (owner != null
@@ -258,9 +286,10 @@ public final class DemandMigration implements AutoCloseable {
                 nativeClasses = new ClassIndex();
                 TargetInputs.read(nativeClasses, target);
             }
-            MigrationPreparation preparation = new MigrationPreparation();
+            MigrationPreparation preparation = new MigrationPreparation(create.input.adapted());
             ClassIndex prepared = preparation.prepare(original);
-            NamespaceRemapper remapper = NamespaceRemapper.forMigration(prepared, nativeClasses);
+            NamespaceRemapper remapper =
+                    NamespaceRemapper.forMigration(prepared, nativeClasses, create.input.adapted());
             Map<String, List<String>> relocations = preparation.clientBehaviourRelocations();
             Set<String> relocationOwners = new LinkedHashSet<>(clientBehaviourRelocations.keySet());
             relocationOwners.addAll(relocations.keySet());
@@ -316,7 +345,7 @@ public final class DemandMigration implements AutoCloseable {
                 available.add(remapper.map(node.name));
                 hierarchy.add(remapper.remap(node), "planned:" + node.name);
             }
-            validator = new JarMigration.Validator(nativeClasses, hierarchy, available);
+            validator = new GeneratedClassValidator(nativeClasses, hierarchy, available);
             for (Source item : sources.values()) item.resources = null;
         } catch (IOException | RuntimeException exception) {
             planningFailure =
@@ -362,8 +391,16 @@ public final class DemandMigration implements AutoCloseable {
     public void close() throws IOException {
         IOException failure = null;
         for (Source source : sources.values()) {
+            for (MigrationFileSystem view : source.views) {
+                try {
+                    view.close();
+                } catch (IOException exception) {
+                    if (failure == null) failure = exception;
+                    else failure.addSuppressed(exception);
+                }
+            }
             try {
-                source.jar.close();
+                source.input.close();
             } catch (IOException exception) {
                 if (failure == null) failure = exception;
                 else failure.addSuppressed(exception);
@@ -374,7 +411,8 @@ public final class DemandMigration implements AutoCloseable {
 
     public final class Source {
         private final Path path;
-        private final ZipFile jar;
+        private final MigrationInput input;
+        private final List<MigrationFileSystem> views = new ArrayList<>();
         private final Map<String, ResourceMigration.Kind> declarations = new LinkedHashMap<>();
         private final Map<String, List<String>> configMixins = new LinkedHashMap<>();
         private final Map<String, String> refmaps = new LinkedHashMap<>();
@@ -384,9 +422,13 @@ public final class DemandMigration implements AutoCloseable {
         private final Map<String, byte[]> rewrittenResources = new HashMap<>();
         private ResourceMigration resources;
 
-        private Source(Path path) throws IOException {
-            this.path = path;
-            jar = new JarFile(path.toFile(), true, ZipFile.OPEN_READ, Runtime.version());
+        private Source(MigrationInput input) {
+            this.path = input.path().toAbsolutePath().normalize();
+            this.input = input;
+        }
+
+        void attach(MigrationFileSystem view) {
+            views.add(view);
         }
 
         public Path path() {
@@ -394,15 +436,12 @@ public final class DemandMigration implements AutoCloseable {
         }
 
         public JarFile jarFile() {
-            return (JarFile) jar;
+            return input.jarFile();
         }
 
         @SuppressWarnings("unchecked")
         private void inspectMixins() throws IOException {
-            Map<String, Object> metadata =
-                    (Map<String, Object>)
-                            MetadataJson.read(
-                                    new String(raw("fabric.mod.json"), StandardCharsets.UTF_8));
+            Map<String, Object> metadata = input.metadata();
             for (String key : List.of("entrypoints", "languageAdapters")) {
                 String declared = MetadataJson.write(metadata.get(key));
                 if (declared.contains(NamespaceRemapper.EMBEDDED)
@@ -457,6 +496,9 @@ public final class DemandMigration implements AutoCloseable {
                 Object path = metadata.get(key);
                 if (path != null) declare((String) path, ResourceMigration.Kind.TWEAKER);
             }
+            for (Object transformer :
+                    (List<?>) metadata.getOrDefault("accessTransformers", List.of()))
+                declare((String) transformer, ResourceMigration.Kind.TRANSFORMER);
         }
 
         private void declare(String path, ResourceMigration.Kind kind) {
@@ -513,9 +555,7 @@ public final class DemandMigration implements AutoCloseable {
         }
 
         private byte[] raw(String name) throws IOException {
-            try (InputStream stream = jar.getInputStream(jar.getEntry(name))) {
-                return stream.readAllBytes();
-            }
+            return input.read(name);
         }
 
         public boolean exists(String name) {
@@ -523,7 +563,7 @@ public final class DemandMigration implements AutoCloseable {
                 name =
                         NamespaceRemapper.EMBEDDED
                                 + name.substring(NamespaceRemapper.ADAPTERS.length());
-            return jar.getEntry(name) != null && visible(name);
+            return input.entries().contains(name) && visible(name);
         }
 
         public boolean visible(String name) {
@@ -547,24 +587,27 @@ public final class DemandMigration implements AutoCloseable {
                     && !name.equals("fabric.mod.json")
                     && !name.startsWith("META-INF/services/")
                     && !name.equals("assets/create/shaders/core/glowing_shader.vsh"))
-                return jar.getInputStream(jar.getEntry(name));
+                return input.open(name);
             byte[] bytes = raw(name);
             boolean migrate =
                     this == create
                             || planned.contains(this)
                             || refmap
-                            || kind == ResourceMigration.Kind.MIXIN && relevant(name)
-                            || new String(bytes, StandardCharsets.UTF_8)
-                                    .contains(NamespaceRemapper.EMBEDDED)
-                            || new String(bytes, StandardCharsets.UTF_8)
-                                    .contains(NamespaceRemapper.EMBEDDED.replace('/', '.'));
+                            || kind == ResourceMigration.Kind.MIXIN && relevant(name);
+            if (!migrate) {
+                String text = new String(bytes, StandardCharsets.UTF_8);
+                migrate =
+                        text.contains(NamespaceRemapper.EMBEDDED)
+                                || text.contains(NamespaceRemapper.EMBEDDED.replace('/', '.'));
+            }
             if (!migrate) return new ByteArrayInputStream(bytes);
             synchronized (DemandMigration.this) {
                 plan(this);
                 if (resources == null) {
                     Map<String, ResourceMigration.Kind> paths = new LinkedHashMap<>(declarations);
                     for (var entry : refmaps.entrySet()) {
-                        if (needsRefmap(entry.getKey()) && jar.getEntry(entry.getValue()) != null) {
+                        if (needsRefmap(entry.getKey())
+                                && input.entries().contains(entry.getValue())) {
                             ResourceMigration.Kind previous =
                                     paths.putIfAbsent(
                                             entry.getValue(), ResourceMigration.Kind.REFMAP);

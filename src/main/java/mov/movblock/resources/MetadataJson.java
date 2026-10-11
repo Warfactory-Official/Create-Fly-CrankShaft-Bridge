@@ -1,10 +1,12 @@
 package mov.movblock.resources;
 
-import net.fabricmc.loader.api.FabricLoader;
-
+import java.io.Closeable;
+import java.io.IOException;
 import java.io.Reader;
 import java.io.StringReader;
+import java.lang.reflect.Constructor;
 import java.lang.reflect.InvocationTargetException;
+import java.lang.reflect.Method;
 import java.math.BigDecimal;
 import java.util.ArrayList;
 import java.util.LinkedHashMap;
@@ -12,81 +14,130 @@ import java.util.List;
 import java.util.Locale;
 import java.util.Map;
 
-/**
- * Uses Loader's pinned JSON reader through its defining loader, before game libraries are exposed.
- */
+/** Uses the launcher's JSON reader before game libraries are exposed. */
 public final class MetadataJson {
-    private MetadataJson() {}
+    private static volatile ReaderMethods readerMethods;
 
-    public static Object read(String json) {
+    public static void useReader(Class<?> type) {
         try {
-            Class<?> type =
-                    Class.forName(
-                            "net.fabricmc.loader.impl.lib.gson.JsonReader",
-                            true,
-                            FabricLoader.class.getClassLoader());
-            Object reader = type.getConstructor(Reader.class).newInstance(new StringReader(json));
-            try {
-                Object value = readValue(type, reader);
-                if (!invoke(type, reader, "peek").toString().equals("END_DOCUMENT")) {
-                    throw new IllegalArgumentException("Trailing JSON content");
-                }
-                return value;
-            } finally {
-                invoke(type, reader, "close");
-            }
+            readerMethods = new ReaderMethods(type);
         } catch (ReflectiveOperationException exception) {
             throw failure(exception);
         }
     }
 
-    private static Object readValue(Class<?> type, Object reader)
-            throws ReflectiveOperationException {
-        return switch (invoke(type, reader, "peek").toString()) {
+    private MetadataJson() {}
+
+    public static Object read(String json) {
+        try {
+            ReaderMethods methods = readerMethods;
+            if (methods == null) {
+                methods =
+                        new ReaderMethods(
+                                Class.forName(
+                                        "net.fabricmc.loader.impl.lib.gson.JsonReader",
+                                        true,
+                                        MetadataJson.class.getClassLoader()));
+                readerMethods = methods;
+            }
+            try (Closeable reader = methods.constructor.newInstance(new StringReader(json))) {
+                Object value = readValue(methods, reader);
+                if (!invoke(methods.peek, reader).toString().equals("END_DOCUMENT")) {
+                    throw new IllegalArgumentException("Trailing JSON content");
+                }
+                return value;
+            }
+        } catch (IOException | ReflectiveOperationException exception) {
+            throw failure(exception);
+        }
+    }
+
+    private static Object readValue(ReaderMethods methods, Object reader)
+            throws IOException, ReflectiveOperationException {
+        return switch (invoke(methods.peek, reader).toString()) {
             case "BEGIN_OBJECT" -> {
-                invoke(type, reader, "beginObject");
+                invoke(methods.beginObject, reader);
                 Map<String, Object> values = new LinkedHashMap<>();
-                while ((Boolean) invoke(type, reader, "hasNext")) {
-                    String name = (String) invoke(type, reader, "nextName");
+                while ((Boolean) invoke(methods.hasNext, reader)) {
+                    String name = (String) invoke(methods.nextName, reader);
                     if (values.containsKey(name)) {
                         throw new IllegalArgumentException("Duplicate JSON key: " + name);
                     }
-                    values.put(name, readValue(type, reader));
+                    values.put(name, readValue(methods, reader));
                 }
-                invoke(type, reader, "endObject");
+                invoke(methods.endObject, reader);
                 yield values;
             }
             case "BEGIN_ARRAY" -> {
-                invoke(type, reader, "beginArray");
+                invoke(methods.beginArray, reader);
                 List<Object> values = new ArrayList<>();
-                while ((Boolean) invoke(type, reader, "hasNext")) {
-                    values.add(readValue(type, reader));
+                while ((Boolean) invoke(methods.hasNext, reader)) {
+                    values.add(readValue(methods, reader));
                 }
-                invoke(type, reader, "endArray");
+                invoke(methods.endArray, reader);
                 yield values;
             }
-            case "STRING" -> invoke(type, reader, "nextString");
-            case "NUMBER" -> new BigDecimal((String) invoke(type, reader, "nextString"));
-            case "BOOLEAN" -> invoke(type, reader, "nextBoolean");
+            case "STRING" -> invoke(methods.nextString, reader);
+            case "NUMBER" -> new BigDecimal((String) invoke(methods.nextString, reader));
+            case "BOOLEAN" -> invoke(methods.nextBoolean, reader);
             case "NULL" -> {
-                invoke(type, reader, "nextNull");
+                invoke(methods.nextNull, reader);
                 yield null;
             }
             default -> throw new IllegalArgumentException("Unexpected JSON token");
         };
     }
 
-    private static Object invoke(Class<?> type, Object reader, String method)
-            throws ReflectiveOperationException {
-        return type.getMethod(method).invoke(reader);
+    private static Object invoke(Method method, Object reader)
+            throws IOException, ReflectiveOperationException {
+        try {
+            return method.invoke(reader);
+        } catch (InvocationTargetException exception) {
+            Throwable cause = exception.getCause();
+            if (cause instanceof IOException failure) throw failure;
+            if (cause instanceof RuntimeException failure) throw failure;
+            if (cause instanceof Error failure) throw failure;
+            throw exception;
+        }
     }
 
-    private static IllegalArgumentException failure(ReflectiveOperationException exception) {
+    private static IllegalArgumentException failure(Exception exception) {
         Throwable cause =
                 exception instanceof InvocationTargetException invocation
                         ? invocation.getCause()
                         : exception;
+        if (cause != exception) {
+            for (Throwable suppressed : exception.getSuppressed()) cause.addSuppressed(suppressed);
+        }
         return new IllegalArgumentException("Cannot parse mod metadata", cause);
+    }
+
+    private record ReaderMethods(
+            Constructor<? extends Closeable> constructor,
+            Method peek,
+            Method beginObject,
+            Method endObject,
+            Method beginArray,
+            Method endArray,
+            Method hasNext,
+            Method nextName,
+            Method nextString,
+            Method nextBoolean,
+            Method nextNull) {
+        private ReaderMethods(Class<?> type) throws ReflectiveOperationException {
+            this(
+                    type.asSubclass(Closeable.class).getConstructor(Reader.class),
+                    type.getMethod("peek"),
+                    type.getMethod("beginObject"),
+                    type.getMethod("endObject"),
+                    type.getMethod("beginArray"),
+                    type.getMethod("endArray"),
+                    type.getMethod("hasNext"),
+                    type.getMethod("nextName"),
+                    type.getMethod("nextString"),
+                    type.getMethod("nextBoolean"),
+                    type.getMethod("nextNull"));
+        }
     }
 
     public static String write(Object value) {

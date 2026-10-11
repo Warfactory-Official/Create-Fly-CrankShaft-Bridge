@@ -24,7 +24,7 @@ final class MigrationUrls extends URLStreamHandler {
 
     static URL root(DemandMigration.Source source) throws IOException {
         var handler = new MigrationUrls(source);
-        return new URL(null, handler.base, handler);
+        return URL.of(URI.create(handler.base), handler);
     }
 
     @Override

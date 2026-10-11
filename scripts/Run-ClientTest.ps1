@@ -72,8 +72,9 @@ New-Item -ItemType Directory -Path $configDirectory -Force | Out-Null
 # Iris selects renderer Mixins from this preference rather than --graphicsBackend.
 $optionsFile = Join-Path $gameDirectory 'options.txt'
 $options = if (Test-Path -LiteralPath $optionsFile) { @(Get-Content -LiteralPath $optionsFile) } else { @() }
-$options = @($options | Where-Object { !$_.StartsWith('preferredGraphicsBackend:') })
+$options = @($options | Where-Object { !$_.StartsWith('preferredGraphicsBackend:') -and !$_.StartsWith('fullscreen:') -and !$_.StartsWith('pauseOnLostFocus:') })
 $options += 'preferredGraphicsBackend:"' + $GraphicsBackend + '"'
+$options += @('fullscreen:false', 'pauseOnLostFocus:false')
 $options | Set-Content -LiteralPath $optionsFile -Encoding utf8NoBOM
 @{ backend = $CrankshaftBackend; flw_backends = @{ terrain = $TerrainMode } } | ConvertTo-Json -Depth 3 |
     Set-Content -LiteralPath (Join-Path $configDirectory 'crankshaft.json') -Encoding utf8NoBOM
@@ -128,7 +129,7 @@ $libraries.Add($gameJar)
 $target = if ($CrankshaftJar) { $CrankshaftJar } else { Join-Path $corpusDirectory $corpus.target.filename }
 $compileClasspathFile = Join-Path $testDirectory 'compile-classpath.txt'
 ($libraries + @($target)) | Set-Content -LiteralPath $compileClasspathFile -Encoding utf8NoBOM
-$buildTasks = @('jar', 'clientTestJar', 'stageClientTestDependencies')
+$buildTasks = @('minifyJar', 'clientTestJar', 'stageClientTestDependencies')
 if ($DumpRuntimeBytecode) {
     $buildTasks += 'runtimeDumpAgentJar'
 }
@@ -154,6 +155,7 @@ Get-ChildItem (Join-Path $projectDirectory 'build/client-test/test-mod-dependenc
 
 $arguments = @(
     '-Xmx8G', '--enable-native-access=ALL-UNNAMED',
+    '-Dfabric.noGui=true', '-Djava.awt.headless=true',
     '-Dfabric.client.gametest', '-Dfabric.client.gametest.modid=create_bridge_client_test',
     ('-Dbridge.clientTest.graphicsBackend=' + $GraphicsBackend),
     ('-Dbridge.clientTest.crankshaftBackend=' + $CrankshaftBackend),

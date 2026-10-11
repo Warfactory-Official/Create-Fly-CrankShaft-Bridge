@@ -104,6 +104,14 @@ class DemandLoaderTest {
                     "original",
                     knot.loadClass("fixture.LoaderProbe").getMethod("value").invoke(null));
             assertSame(knot, knot.loadClass("fixture.LoaderProbe").getClassLoader());
+            assertEquals(
+                    unrelated,
+                    Path.of(
+                            knot.loadClass("fixture.LoaderProbe")
+                                    .getProtectionDomain()
+                                    .getCodeSource()
+                                    .getLocation()
+                                    .toURI()));
             assertNotNull(knot.getResource("ambient.json"));
             assertEquals(null, knot.getResource("missing.json"));
             try (var stream = parent.getResourceAsStream("probe.txt")) {

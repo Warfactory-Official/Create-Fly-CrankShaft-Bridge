@@ -1,12 +1,17 @@
 package mov.movblock.resources;
 
+import java.io.IOError;
 import java.io.IOException;
 import java.io.InputStream;
+import java.io.OutputStream;
+import java.io.UncheckedIOException;
 import java.net.URI;
 import java.nio.ByteBuffer;
 import java.nio.channels.ClosedChannelException;
+import java.nio.channels.NonWritableChannelException;
 import java.nio.channels.SeekableByteChannel;
 import java.nio.file.AccessMode;
+import java.nio.file.ClosedFileSystemException;
 import java.nio.file.DirectoryStream;
 import java.nio.file.FileStore;
 import java.nio.file.FileSystem;
@@ -16,6 +21,7 @@ import java.nio.file.NoSuchFileException;
 import java.nio.file.OpenOption;
 import java.nio.file.Path;
 import java.nio.file.PathMatcher;
+import java.nio.file.ProviderMismatchException;
 import java.nio.file.ReadOnlyFileSystemException;
 import java.nio.file.StandardOpenOption;
 import java.nio.file.WatchEvent;
@@ -24,24 +30,74 @@ import java.nio.file.WatchService;
 import java.nio.file.attribute.BasicFileAttributes;
 import java.nio.file.attribute.FileAttribute;
 import java.nio.file.attribute.FileAttributeView;
+import java.nio.file.attribute.FileTime;
 import java.nio.file.spi.FileSystemProvider;
+import java.util.Comparator;
+import java.util.HashMap;
 import java.util.Iterator;
 import java.util.Map;
 import java.util.NoSuchElementException;
 import java.util.Set;
+import java.util.concurrent.ConcurrentHashMap;
 
 /** A read-only mod-root view using the same migrated streams as Knot and Mixin. */
 public final class MigrationFileSystem extends FileSystem {
-    private final FileSystem delegate;
-    private final DemandMigration.Source source;
-    private final Provider provider = new Provider();
+    public interface ResourceView {
+        InputStream open(String name) throws IOException;
 
-    private MigrationFileSystem(Path root, DemandMigration.Source source) {
+        boolean visible(String name);
+
+        default long size(String name) throws IOException {
+            try (InputStream stream = open(name)) {
+                return stream.transferTo(OutputStream.nullOutputStream());
+            }
+        }
+
+        default URI origin(Path root) {
+            URI uri = root.toUri();
+            if (uri.getScheme().equals("jar")) {
+                String jar = uri.getRawSchemeSpecificPart();
+                return URI.create(jar.substring(0, jar.indexOf("!/")));
+            }
+            return uri;
+        }
+    }
+
+    private final FileSystem delegate;
+    private final Path root;
+    private final ResourceView source;
+    private final Provider provider = new Provider();
+    private final Map<Path, URI> uris = new HashMap<>();
+    private final Set<DirectoryStream<Path>> directories = ConcurrentHashMap.newKeySet();
+    private Path uriDirectory;
+    private volatile boolean open = true;
+
+    private MigrationFileSystem(Path root, ResourceView source) {
         delegate = root.getFileSystem();
+        this.root = root.toAbsolutePath().normalize();
         this.source = source;
     }
 
     public static Path root(Path root, DemandMigration.Source source) {
+        Path viewed =
+                root(
+                        root,
+                        new ResourceView() {
+                            @Override
+                            public InputStream open(String name) throws IOException {
+                                return source.open(name);
+                            }
+
+                            @Override
+                            public boolean visible(String name) {
+                                return source.visible(name);
+                            }
+                        });
+        source.attach((MigrationFileSystem) viewed.getFileSystem());
+        return viewed;
+    }
+
+    public static Path root(Path root, ResourceView source) {
         return new MigrationFileSystem(root, source).wrap(root);
     }
 
@@ -50,11 +106,15 @@ public final class MigrationFileSystem extends FileSystem {
     }
 
     private Path unwrap(Path path) {
+        if (!isOpen()) throw new ClosedFileSystemException();
+        if (path.getFileSystem() != this) throw new ProviderMismatchException();
         return ((ViewPath) path).delegate;
     }
 
     private String name(Path path) {
-        return unwrap(path).toAbsolutePath().toString().replaceFirst("^/", "");
+        return root.relativize(unwrap(path).toAbsolutePath().normalize())
+                .toString()
+                .replace('\\', '/');
     }
 
     @Override
@@ -63,13 +123,40 @@ public final class MigrationFileSystem extends FileSystem {
     }
 
     @Override
-    public void close() {
-        throw new UnsupportedOperationException("Mod roots live for the loader lifetime");
+    public synchronized void close() throws IOException {
+        if (!open) return;
+        open = false;
+        uris.clear();
+        IOException failure = null;
+        for (DirectoryStream<Path> directory : directories) {
+            try {
+                directory.close();
+            } catch (IOException closing) {
+                if (failure == null) failure = closing;
+                else failure.addSuppressed(closing);
+            }
+        }
+        if (uriDirectory != null) {
+            try (var paths = Files.walk(uriDirectory)) {
+                for (Path path : paths.sorted(Comparator.reverseOrder()).toList()) {
+                    try {
+                        Files.delete(path);
+                    } catch (IOException deleting) {
+                        if (failure == null) failure = deleting;
+                        else failure.addSuppressed(deleting);
+                    }
+                }
+            } catch (IOException walking) {
+                if (failure == null) failure = walking;
+                else failure.addSuppressed(walking);
+            }
+        }
+        if (failure != null) throw failure;
     }
 
     @Override
     public boolean isOpen() {
-        return delegate.isOpen();
+        return open && delegate.isOpen();
     }
 
     @Override
@@ -114,8 +201,8 @@ public final class MigrationFileSystem extends FileSystem {
     }
 
     @Override
-    public WatchService newWatchService() throws IOException {
-        return delegate.newWatchService();
+    public WatchService newWatchService() {
+        throw new UnsupportedOperationException("Migrated resource views do not support watches");
     }
 
     private final class ViewPath implements Path {
@@ -207,7 +294,7 @@ public final class MigrationFileSystem extends FileSystem {
 
         @Override
         public URI toUri() {
-            return delegate.toUri();
+            return uri(this);
         }
 
         @Override
@@ -225,7 +312,8 @@ public final class MigrationFileSystem extends FileSystem {
         public WatchKey register(
                 WatchService watcher, WatchEvent.Kind<?>[] events, WatchEvent.Modifier... modifiers)
                 throws IOException {
-            return delegate.register(watcher, events, modifiers);
+            throw new UnsupportedOperationException(
+                    "Migrated resource views do not support watches");
         }
 
         @Override
@@ -246,6 +334,8 @@ public final class MigrationFileSystem extends FileSystem {
 
         @Override
         public int compareTo(Path other) {
+            if (other.getFileSystem() != getFileSystem())
+                throw new ClassCastException("Paths belong to different filesystem views");
             return delegate.compareTo(unwrap(other));
         }
 
@@ -267,10 +357,46 @@ public final class MigrationFileSystem extends FileSystem {
         }
     }
 
+    private synchronized URI uri(ViewPath path) {
+        try {
+            provider.checkAccess(path);
+            Path absolute = unwrap(path).toAbsolutePath().normalize();
+            // FML's module location identifies the enclosing mod; entry URLs expose migrated bytes.
+            if (absolute.equals(root)) return source.origin(root);
+            URI cached = uris.get(absolute);
+            if (cached != null) return cached;
+            if (uriDirectory == null)
+                uriDirectory = Files.createTempDirectory("create-crankshaft-bridge-resources-");
+            Path exported = uriDirectory.resolve(name(path)).normalize();
+            if (!exported.startsWith(uriDirectory))
+                throw new IllegalArgumentException("Resource escaped its mod root: " + path);
+            if (Files.isDirectory(absolute)) {
+                Files.createDirectories(exported);
+            } else {
+                Files.createDirectories(exported.getParent());
+                try (InputStream stream = source.open(name(path))) {
+                    Files.copy(stream, exported);
+                } catch (IOException | RuntimeException failure) {
+                    try {
+                        Files.deleteIfExists(exported);
+                    } catch (IOException deleting) {
+                        failure.addSuppressed(deleting);
+                    }
+                    throw failure;
+                }
+            }
+            URI uri = exported.toUri();
+            uris.put(absolute, uri);
+            return uri;
+        } catch (IOException exception) {
+            throw new IOError(exception);
+        }
+    }
+
     private final class Provider extends FileSystemProvider {
         @Override
         public String getScheme() {
-            return "create-bridge";
+            return "file";
         }
 
         @Override
@@ -280,12 +406,22 @@ public final class MigrationFileSystem extends FileSystem {
 
         @Override
         public FileSystem getFileSystem(URI uri) {
-            throw new UnsupportedOperationException();
+            getPath(uri);
+            return MigrationFileSystem.this;
         }
 
         @Override
         public Path getPath(URI uri) {
-            throw new UnsupportedOperationException();
+            if (!getScheme().equalsIgnoreCase(uri.getScheme()))
+                throw new IllegalArgumentException("Unsupported URI scheme: " + uri);
+            synchronized (MigrationFileSystem.this) {
+                if (!isOpen()) throw new ClosedFileSystemException();
+                if (uri.equals(source.origin(root))) return wrap(root);
+                for (var entry : uris.entrySet()) {
+                    if (uri.equals(entry.getValue())) return wrap(entry.getKey());
+                }
+            }
+            throw new java.nio.file.FileSystemNotFoundException(uri.toString());
         }
 
         @Override
@@ -310,12 +446,25 @@ public final class MigrationFileSystem extends FileSystem {
         @Override
         public DirectoryStream<Path> newDirectoryStream(
                 Path path, DirectoryStream.Filter<? super Path> filter) throws IOException {
+            synchronized (MigrationFileSystem.this) {
+                DirectoryStream<Path> stream = directoryStream(path, filter);
+                directories.add(stream);
+                return stream;
+            }
+        }
+
+        private DirectoryStream<Path> directoryStream(
+                Path path, DirectoryStream.Filter<? super Path> filter) throws IOException {
             checkAccess(path);
             DirectoryStream<Path> stream = Files.newDirectoryStream(unwrap(path));
             return new DirectoryStream<>() {
                 @Override
                 public void close() throws IOException {
-                    stream.close();
+                    try {
+                        stream.close();
+                    } finally {
+                        directories.remove(this);
+                    }
                 }
 
                 @Override
@@ -372,6 +521,10 @@ public final class MigrationFileSystem extends FileSystem {
 
         @Override
         public boolean isSameFile(Path first, Path second) throws IOException {
+            unwrap(first);
+            if (second.getFileSystem() != MigrationFileSystem.this) return false;
+            checkAccess(first);
+            checkAccess(second);
             return Files.isSameFile(unwrap(first), unwrap(second));
         }
 
@@ -423,15 +576,26 @@ public final class MigrationFileSystem extends FileSystem {
         @Override
         public <A extends BasicFileAttributes> A readAttributes(
                 Path path, Class<A> type, LinkOption... options) throws IOException {
+            if (type != BasicFileAttributes.class)
+                throw new UnsupportedOperationException("Only basic attributes are supported");
             checkAccess(path);
-            return Files.readAttributes(unwrap(path), type, options);
+            return type.cast(
+                    new Attributes(
+                            name(path),
+                            Files.readAttributes(
+                                    unwrap(path), BasicFileAttributes.class, options)));
         }
 
         @Override
         public Map<String, Object> readAttributes(Path path, String attrs, LinkOption... options)
                 throws IOException {
             checkAccess(path);
-            return Files.readAttributes(unwrap(path), attrs, options);
+            Map<String, Object> attributes = Files.readAttributes(unwrap(path), attrs, options);
+            if (attributes.containsKey("size") && Files.isRegularFile(unwrap(path), options)) {
+                attributes = new java.util.HashMap<>(attributes);
+                attributes.put("size", source.size(name(path)));
+            }
+            return attributes;
         }
 
         @Override
@@ -440,53 +604,120 @@ public final class MigrationFileSystem extends FileSystem {
         }
     }
 
-    private static final class Bytes implements SeekableByteChannel {
-        private final ByteBuffer bytes;
+    private final class Attributes implements BasicFileAttributes {
+        private final String name;
+        private final BasicFileAttributes original;
+        private long size = -1;
+
+        private Attributes(String name, BasicFileAttributes original) {
+            this.name = name;
+            this.original = original;
+        }
+
+        @Override
+        public FileTime lastModifiedTime() {
+            return original.lastModifiedTime();
+        }
+
+        @Override
+        public FileTime lastAccessTime() {
+            return original.lastAccessTime();
+        }
+
+        @Override
+        public FileTime creationTime() {
+            return original.creationTime();
+        }
+
+        @Override
+        public boolean isRegularFile() {
+            return original.isRegularFile();
+        }
+
+        @Override
+        public boolean isDirectory() {
+            return original.isDirectory();
+        }
+
+        @Override
+        public boolean isSymbolicLink() {
+            return original.isSymbolicLink();
+        }
+
+        @Override
+        public boolean isOther() {
+            return original.isOther();
+        }
+
+        @Override
+        public synchronized long size() {
+            if (!original.isRegularFile()) return original.size();
+            // Directory walks inspect types without demanding every class body in the mod.
+            if (size < 0) {
+                try {
+                    size = source.size(name);
+                } catch (IOException exception) {
+                    throw new UncheckedIOException(exception);
+                }
+            }
+            return size;
+        }
+
+        @Override
+        public Object fileKey() {
+            return original.fileKey();
+        }
+    }
+
+    private final class Bytes implements SeekableByteChannel {
+        private final byte[] bytes;
         private long position;
-        private boolean open = true;
+        private volatile boolean open = true;
 
         private Bytes(byte[] bytes) {
-            this.bytes = ByteBuffer.wrap(bytes);
+            this.bytes = bytes;
         }
 
         private void check() throws ClosedChannelException {
-            if (!open) throw new ClosedChannelException();
+            if (!isOpen()) throw new ClosedChannelException();
         }
 
         @Override
         public boolean isOpen() {
-            return open;
+            return open && MigrationFileSystem.this.isOpen();
         }
 
         @Override
-        public void close() {
+        public synchronized void close() {
             open = false;
         }
 
         @Override
-        public int read(ByteBuffer target) throws IOException {
+        public synchronized int read(ByteBuffer target) throws IOException {
             check();
+            if (target.isReadOnly()) throw new IllegalArgumentException("Read-only target buffer");
             if (!target.hasRemaining()) return 0;
-            if (position >= bytes.limit()) return -1;
-            int size = Math.min(target.remaining(), bytes.limit() - (int) position);
-            target.put(bytes.array(), (int) position, size);
+            if (position >= bytes.length) return -1;
+            int size = Math.min(target.remaining(), bytes.length - (int) position);
+            target.put(bytes, (int) position, size);
             position += size;
             return size;
         }
 
         @Override
-        public int write(ByteBuffer source) {
-            throw new ReadOnlyFileSystemException();
+        public synchronized int write(ByteBuffer source) throws IOException {
+            check();
+            throw new NonWritableChannelException();
         }
 
         @Override
-        public long position() throws IOException {
+        public synchronized long position() throws IOException {
             check();
             return position;
         }
 
         @Override
-        public SeekableByteChannel position(long position) throws IOException {
+        public synchronized SeekableByteChannel position(long position) throws IOException {
             check();
             if (position < 0) throw new IllegalArgumentException("Negative channel position");
             this.position = position;
@@ -494,14 +725,16 @@ public final class MigrationFileSystem extends FileSystem {
         }
 
         @Override
-        public long size() throws IOException {
+        public synchronized long size() throws IOException {
             check();
-            return bytes.limit();
+            return bytes.length;
         }
 
         @Override
-        public SeekableByteChannel truncate(long size) {
-            throw new ReadOnlyFileSystemException();
+        public synchronized SeekableByteChannel truncate(long size) throws IOException {
+            check();
+            if (size < 0) throw new IllegalArgumentException("Negative channel size");
+            throw new NonWritableChannelException();
         }
     }
 }

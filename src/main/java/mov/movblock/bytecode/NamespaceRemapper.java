@@ -15,6 +15,7 @@ import java.util.ArrayDeque;
 import java.util.Collections;
 import java.util.Deque;
 import java.util.Map;
+import java.util.Set;
 import java.util.TreeMap;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
@@ -26,18 +27,42 @@ public final class NamespaceRemapper extends Remapper {
     public static final String ADAPTERS = "mov/movblock/compat/flywheel/";
     private static final Pattern DESCRIPTOR_TYPE = Pattern.compile("L([^;:()\\[\\]\\s]+);");
     private final Map<String, String> types;
+    private final boolean reverseDepth;
+    private static final Set<String> ADAPTED_NATIVE_LIBRARIES =
+            Set.of(
+                    "lib/util/RendererReloadCache",
+                    "lib/util/ResourceReloadHolder",
+                    "lib/util/LevelAttached");
+
+    public static boolean adaptedNativeLibrary(String name) {
+        if (!name.startsWith(EMBEDDED)) return false;
+        String suffix = name.substring(EMBEDDED.length());
+        int nested = suffix.indexOf('$');
+        return ADAPTED_NATIVE_LIBRARIES.contains(nested < 0 ? suffix : suffix.substring(0, nested));
+    }
 
     public NamespaceRemapper(Map<String, String> types) {
+        this(types, true);
+    }
+
+    private NamespaceRemapper(Map<String, String> types, boolean reverseDepth) {
         super(Opcodes.ASM9);
         this.types = Collections.unmodifiableMap(new TreeMap<>(types));
+        this.reverseDepth = reverseDepth;
     }
 
     public static NamespaceRemapper forMigration(ClassIndex source, ClassIndex target) {
+        return forMigration(source, target, false);
+    }
+
+    public static NamespaceRemapper forMigration(
+            ClassIndex source, ClassIndex target, boolean adapted) {
         Map<String, String> types = new TreeMap<>();
         for (String name : source.classes().keySet()) {
             if (name.equals(WriterAnalyzer.WRITER)) {
                 types.put(name, "java/util/function/LongConsumer");
             } else if (name.equals(INSTANCE)
+                    || adapted && adaptedNativeLibrary(name)
                     || name.equals(EMBEDDED + "lib/util/ResourceUtil")
                     || name.equals(EMBEDDED + "lib/instance/SimpleInstanceType")
                     || name.startsWith(EMBEDDED + "lib/instance/SimpleInstanceType$")) {
@@ -59,7 +84,7 @@ public final class NamespaceRemapper extends Remapper {
                 types.put(name, ADAPTERS + name.substring(EMBEDDED.length()));
             }
         }
-        return new NamespaceRemapper(types);
+        return new NamespaceRemapper(types, !adapted);
     }
 
     public boolean externalDefinition(String sourceName) {
@@ -73,6 +98,7 @@ public final class NamespaceRemapper extends Remapper {
     public String mapMethodName(String owner, String name, String descriptor) {
         if (name.equals("flywheel$transformStack")
                 && (owner.equals(EMBEDDED + "impl/extension/PoseStackExtension")
+                        || owner.equals(EMBEDDED + "impl/mixin/PoseStackMixin")
                         || owner.equals(EngineTakeover.MIXINS + "PoseStackMixin"))) {
             return "createBridge$transformStack";
         }
@@ -88,7 +114,8 @@ public final class NamespaceRemapper extends Remapper {
 
     @Override
     public String mapFieldName(String owner, String name, String descriptor) {
-        if (owner.equals(EMBEDDED + "api/material/DepthTest")
+        if (reverseDepth
+                && owner.equals(EMBEDDED + "api/material/DepthTest")
                 && descriptor.equals('L' + owner + ';')
                 && map(owner).equals(NATIVE + "api/material/DepthTest")) {
             // Create Fly names host comparisons directly; CrankShaft reverses conventional
@@ -101,7 +128,8 @@ public final class NamespaceRemapper extends Remapper {
                 default -> name;
             };
         }
-        return owner.equals(EngineTakeover.MIXINS + "PoseStackMixin")
+        return (owner.equals(EngineTakeover.MIXINS + "PoseStackMixin")
+                                || owner.equals(EMBEDDED + "impl/mixin/PoseStackMixin"))
                         && name.equals("flywheel$wrapper")
                 ? "createBridge$poseStackWrapper"
                 : name;
@@ -114,6 +142,11 @@ public final class NamespaceRemapper extends Remapper {
     @Override
     public String map(String internalName) {
         return types.getOrDefault(internalName, internalName);
+    }
+
+    @Override
+    public String mapPackageName(String name) {
+        return name.startsWith(EMBEDDED) ? ADAPTERS + name.substring(EMBEDDED.length()) : name;
     }
 
     @Override

@@ -1,20 +1,36 @@
 package mov.movblock.bytecode;
 
+import org.objectweb.asm.Handle;
 import org.objectweb.asm.Opcodes;
 import org.objectweb.asm.Type;
 import org.objectweb.asm.tree.AbstractInsnNode;
 import org.objectweb.asm.tree.ClassNode;
 import org.objectweb.asm.tree.FieldInsnNode;
+import org.objectweb.asm.tree.InsnList;
 import org.objectweb.asm.tree.InsnNode;
+import org.objectweb.asm.tree.InvokeDynamicInsnNode;
 import org.objectweb.asm.tree.LdcInsnNode;
 import org.objectweb.asm.tree.MethodInsnNode;
 import org.objectweb.asm.tree.MethodNode;
+import org.objectweb.asm.tree.VarInsnNode;
 
 /** Adapts retained library services without initializing the embedded renderer. */
 public final class PlatformAdapters {
+    private final boolean adapted;
+
+    public PlatformAdapters() {
+        this(false);
+    }
+
+    public PlatformAdapters(boolean adapted) {
+        this.adapted = adapted;
+    }
+
     public ClassNode rewrite(ClassNode input) {
         ClassNode output = new ClassNode(Opcodes.ASM9);
         input.accept(output);
+        if (adapted && output.name.equals("com/simibubi/create/CreateClient"))
+            registerLevelInvalidation(output);
         if (output.name.equals(NamespaceRemapper.EMBEDDED + "impl/FlwLibLinkImpl")) {
             MethodNode logger =
                     output.methods.stream()
@@ -35,7 +51,10 @@ public final class PlatformAdapters {
             logger.localVariables = null;
             logger.maxStack = 1;
         }
-        if (output.name.equals(NamespaceRemapper.EMBEDDED + "impl/compat/IrisCompat")) {
+        if (output.name.equals(NamespaceRemapper.EMBEDDED + "impl/compat/IrisCompat")
+                && (!adapted
+                        || output.methods.stream()
+                                .anyMatch(method -> method.name.equals("<clinit>")))) {
             MethodNode initialize =
                     output.methods.stream()
                             .filter(it -> it.name.equals("<clinit>"))
@@ -45,18 +64,24 @@ public final class PlatformAdapters {
             initialize.instructions.add(
                     new MethodInsnNode(
                             Opcodes.INVOKESTATIC,
-                            "net/fabricmc/loader/api/FabricLoader",
-                            "getInstance",
-                            "()Lnet/fabricmc/loader/api/FabricLoader;",
-                            true));
+                            adapted
+                                    ? "net/neoforged/fml/ModList"
+                                    : "net/fabricmc/loader/api/FabricLoader",
+                            adapted ? "get" : "getInstance",
+                            adapted
+                                    ? "()Lnet/neoforged/fml/ModList;"
+                                    : "()Lnet/fabricmc/loader/api/FabricLoader;",
+                            !adapted));
             initialize.instructions.add(new LdcInsnNode("iris"));
             initialize.instructions.add(
                     new MethodInsnNode(
-                            Opcodes.INVOKEINTERFACE,
-                            "net/fabricmc/loader/api/FabricLoader",
-                            "isModLoaded",
+                            adapted ? Opcodes.INVOKEVIRTUAL : Opcodes.INVOKEINTERFACE,
+                            adapted
+                                    ? "net/neoforged/fml/ModList"
+                                    : "net/fabricmc/loader/api/FabricLoader",
+                            adapted ? "isLoaded" : "isModLoaded",
                             "(Ljava/lang/String;)Z",
-                            true));
+                            !adapted));
             initialize.instructions.add(
                     new FieldInsnNode(Opcodes.PUTSTATIC, output.name, "ACTIVE", "Z"));
             initialize.instructions.add(new InsnNode(Opcodes.RETURN));
@@ -70,6 +95,25 @@ public final class PlatformAdapters {
             }
             MethodSources sources = null;
             for (AbstractInsnNode instruction : method.instructions.toArray()) {
+                if (adapted
+                        && instruction instanceof FieldInsnNode field
+                        && field.getOpcode() == Opcodes.GETSTATIC
+                        && field.owner.equals(NamespaceRemapper.EMBEDDED + "impl/FlwImpl")
+                        && field.name.equals("LOGGER")
+                        && field.desc.equals("Lorg/slf4j/Logger;")) {
+                    method.instructions.insertBefore(
+                            field, new LdcInsnNode("Create CrankShaft Bridge"));
+                    method.instructions.set(
+                            field,
+                            new MethodInsnNode(
+                                    Opcodes.INVOKESTATIC,
+                                    "org/slf4j/LoggerFactory",
+                                    "getLogger",
+                                    "(Ljava/lang/String;)Lorg/slf4j/Logger;",
+                                    false));
+                    method.maxStack = Math.max(method.maxStack, 1);
+                    continue;
+                }
                 if (!(instruction instanceof MethodInsnNode call)
                         || !call.owner.equals(
                                 NamespaceRemapper.EMBEDDED + "api/visual/DynamicVisual$Context")
@@ -119,5 +163,71 @@ public final class PlatformAdapters {
             }
         }
         return output;
+    }
+
+    private static void registerLevelInvalidation(ClassNode output) {
+        String event = "net/neoforged/neoforge/event/level/LevelEvent$Unload";
+        String descriptor = "(L" + event + ";)V";
+        String helper = "createBridge$invalidateLevel";
+        MethodNode unload =
+                new MethodNode(
+                        Opcodes.ACC_PRIVATE | Opcodes.ACC_STATIC, helper, descriptor, null, null);
+        unload.instructions.add(new VarInsnNode(Opcodes.ALOAD, 0));
+        unload.instructions.add(
+                new MethodInsnNode(
+                        Opcodes.INVOKEVIRTUAL,
+                        event,
+                        "getLevel",
+                        "()Lnet/minecraft/world/level/LevelAccessor;",
+                        false));
+        unload.instructions.add(
+                new MethodInsnNode(
+                        Opcodes.INVOKESTATIC,
+                        NamespaceRemapper.EMBEDDED + "lib/util/LevelAttached",
+                        "invalidateLevel",
+                        "(Lnet/minecraft/world/level/LevelAccessor;)V",
+                        false));
+        unload.instructions.add(new InsnNode(Opcodes.RETURN));
+        unload.maxStack = 1;
+        unload.maxLocals = 1;
+        output.methods.add(unload);
+        MethodNode construct =
+                output.methods.stream()
+                        .filter(
+                                method ->
+                                        method.name.equals("onCtorClient")
+                                                && method.desc.equals(
+                                                        "(Lnet/neoforged/bus/api/IEventBus;)V"))
+                        .findFirst()
+                        .orElseThrow();
+        InsnList register = new InsnList();
+        register.add(
+                new FieldInsnNode(
+                        Opcodes.GETSTATIC,
+                        "net/neoforged/neoforge/common/NeoForge",
+                        "EVENT_BUS",
+                        "Lnet/neoforged/bus/api/IEventBus;"));
+        register.add(
+                new InvokeDynamicInsnNode(
+                        "accept",
+                        "()Ljava/util/function/Consumer;",
+                        new Handle(
+                                Opcodes.H_INVOKESTATIC,
+                                "java/lang/invoke/LambdaMetafactory",
+                                "metafactory",
+                                "(Ljava/lang/invoke/MethodHandles$Lookup;Ljava/lang/String;Ljava/lang/invoke/MethodType;Ljava/lang/invoke/MethodType;Ljava/lang/invoke/MethodHandle;Ljava/lang/invoke/MethodType;)Ljava/lang/invoke/CallSite;",
+                                false),
+                        Type.getMethodType("(Ljava/lang/Object;)V"),
+                        new Handle(Opcodes.H_INVOKESTATIC, output.name, helper, descriptor, false),
+                        Type.getMethodType(descriptor)));
+        register.add(
+                new MethodInsnNode(
+                        Opcodes.INVOKEINTERFACE,
+                        "net/neoforged/bus/api/IEventBus",
+                        "addListener",
+                        "(Ljava/util/function/Consumer;)V",
+                        true));
+        construct.instructions.insert(register);
+        construct.maxStack = Math.max(construct.maxStack, 2);
     }
 }

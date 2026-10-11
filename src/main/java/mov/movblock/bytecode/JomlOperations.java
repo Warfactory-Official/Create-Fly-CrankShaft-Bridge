@@ -25,6 +25,7 @@ final class JomlOperations {
                     "set3x3",
                     "set4x3",
                     "setTransposed",
+                    "setFromUnnormalized",
                     "translation",
                     "translate",
                     "translateLocal",

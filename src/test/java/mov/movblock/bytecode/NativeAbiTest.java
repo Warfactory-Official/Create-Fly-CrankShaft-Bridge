@@ -144,6 +144,14 @@ class NativeAbiTest {
             assertMatrix(second, new Matrix4f());
             type.getMethod("setTransform", Matrix4fc.class).invoke(instance, borrowed);
             assertMatrix(second, new Matrix4f().translate(5, 6, 7));
+            Matrix4f orientation = new Matrix4f().rotateXYZ(.2f, .4f, .6f).scale(2, 3, 4);
+            type.getMethod("orientationFrom", Matrix4fc.class).invoke(instance, orientation);
+            Quaternionf quaternion = new Quaternionf().setFromUnnormalized(orientation);
+            assertEquals(quaternion.x, MemoryUtil.memGetFloat(second + 64));
+            assertEquals(quaternion.y, MemoryUtil.memGetFloat(second + 68));
+            assertEquals(quaternion.z, MemoryUtil.memGetFloat(second + 72));
+            assertEquals(quaternion.w, MemoryUtil.memGetFloat(second + 76));
+            assertEquals(.75f, MemoryUtil.memGetFloat(first + 64));
         } finally {
             MemoryUtil.nmemFree(second);
             MemoryUtil.nmemFree(first);
