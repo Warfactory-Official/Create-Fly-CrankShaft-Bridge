@@ -248,6 +248,7 @@ processResources {
 
 test {
     useJUnitPlatform()
+    maxHeapSize = '3g'
     jvmArgs '--enable-native-access=ALL-UNNAMED'
     if (project.hasProperty('createJar')) {
         systemProperty 'bridge.createJar', project.createJar

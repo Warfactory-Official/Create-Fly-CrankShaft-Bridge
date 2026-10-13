@@ -1,8 +1,8 @@
 {
   "issue": "https://github.com/Warfactory-Official/CrankShaft/issues/8",
   "create": {
-    "version": "26.2-rc-2-6.0.9-1",
-    "sha256": "d9c6cb6116d5caa1174a289ecd7d3cdd463ccef6e8db1249ab0bcfcd8c935870"
+    "version": "26.2-6.0.9-2",
+    "sha256": "84c0d70c5d9c63d5d14a9539a5be9857045d8dd9b96315b1739c100fa1619144"
   },
   "target": {
     "version": "1.5.9+mc26.2",

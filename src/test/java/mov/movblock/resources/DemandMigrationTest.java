@@ -22,8 +22,12 @@ import java.io.IOException;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
+import java.util.logging.Handler;
+import java.util.logging.LogRecord;
+import java.util.logging.Logger;
 import java.util.zip.ZipEntry;
 import java.util.zip.ZipOutputStream;
 
@@ -81,6 +85,111 @@ class DemandMigrationTest {
         assertEquals(original, failure);
         assertEquals(2, closed[0]);
         assertEquals(2, failure.getSuppressed().length);
+    }
+
+    @Test
+    @EnabledIfSystemProperty(named = "bridge.createJar", matches = ".+")
+    void migratesClientLifecycleBeforeMixinPreparation() throws Exception {
+        Path create = Path.of(System.getProperty("bridge.createJar")).toAbsolutePath().normalize();
+        Path target =
+                Path.of(
+                        Class.forName("dev.engine_room.flywheel.impl.task.TaskExecutorImpl")
+                                .getProtectionDomain()
+                                .getCodeSource()
+                                .getLocation()
+                                .toURI());
+        try (var migration = new DemandMigration(List.of(create), create, target);
+                var stream =
+                        migration
+                                .sources()
+                                .get(create)
+                                .open("com/zurrtum/create/client/mixin/MinecraftMixin.class")) {
+            ClassNode node = new ClassNode();
+            new ClassReader(stream.readAllBytes()).accept(node, 0);
+            assertTrue(node.methods.stream().anyMatch(method -> method.name.equals("endReload")));
+            assertTrue(node.methods.stream().noneMatch(method -> method.name.equals("onStopping")));
+        }
+    }
+
+    @Test
+    @EnabledIfSystemProperty(named = "bridge.createJar", matches = ".+")
+    void logsEmissionLinkageFailureBeforeResourceLoadersCanHideIt() throws Exception {
+        Path create = Path.of(System.getProperty("bridge.createJar")).toAbsolutePath().normalize();
+        Path target =
+                Path.of(
+                        Class.forName("dev.engine_room.flywheel.impl.task.TaskExecutorImpl")
+                                .getProtectionDomain()
+                                .getCodeSource()
+                                .getLocation()
+                                .toURI());
+        String executor = NamespaceRemapper.EMBEDDED + "impl/task/TaskExecutorImpl";
+        ClassWriter writer = new ClassWriter(0);
+        writer.visit(
+                Opcodes.V25,
+                Opcodes.ACC_PUBLIC,
+                "fixture/InvalidLinkage",
+                null,
+                "java/lang/Object",
+                null);
+        var method =
+                writer.visitMethod(
+                        Opcodes.ACC_PUBLIC | Opcodes.ACC_STATIC,
+                        "run",
+                        "(L" + executor + ";)V",
+                        null,
+                        null);
+        method.visitCode();
+        method.visitVarInsn(Opcodes.ALOAD, 0);
+        method.visitMethodInsn(
+                Opcodes.INVOKEINTERFACE, executor, "missingNativeMethod", "()V", true);
+        method.visitInsn(Opcodes.RETURN);
+        method.visitMaxs(1, 1);
+        method.visitEnd();
+        writer.visitEnd();
+        Path addon =
+                jar(
+                        "invalid-linkage.jar",
+                        Map.of(
+                                "fabric.mod.json", bytes("{}"),
+                                "fixture/InvalidLinkage.class", writer.toByteArray()));
+        List<LogRecord> records = new ArrayList<>();
+        Handler handler =
+                new Handler() {
+                    @Override
+                    public void publish(LogRecord record) {
+                        records.add(record);
+                    }
+
+                    @Override
+                    public void flush() {}
+
+                    @Override
+                    public void close() {}
+                };
+        Logger logger = Logger.getLogger(DemandMigration.class.getName());
+        logger.addHandler(handler);
+        try (var migration = new DemandMigration(List.of(create, addon), create, target)) {
+            var failure =
+                    assertThrows(
+                            IllegalArgumentException.class,
+                            () ->
+                                    migration
+                                            .sources()
+                                            .get(addon)
+                                            .open("fixture/InvalidLinkage.class"));
+            assertTrue(failure.getMessage().contains("missingNativeMethod"));
+            assertTrue(
+                    records.stream()
+                            .anyMatch(
+                                    record ->
+                                            record.getThrown() == failure
+                                                    && record.getMessage()
+                                                            .contains("fixture/InvalidLinkage")
+                                                    && record.getMessage()
+                                                            .contains(addon.toString())));
+        } finally {
+            logger.removeHandler(handler);
+        }
     }
 
     @Test

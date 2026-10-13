@@ -381,10 +381,19 @@ public final class DemandMigration implements AutoCloseable {
         if (!mapped.equals(name))
             throw new IllegalArgumentException(
                     "Embedded definition must be requested under its migrated name: " + name);
-        byte[] result = session.compile(originalName);
-        validator.validate(Map.of(mapped, result));
-        emitted.put(mapped, result);
-        return result;
+        try {
+            byte[] result = session.compile(originalName);
+            validator.validate(Map.of(mapped, result));
+            emitted.put(mapped, result);
+            return result;
+        } catch (RuntimeException failure) {
+            System.getLogger(DemandMigration.class.getName())
+                    .log(
+                            System.Logger.Level.ERROR,
+                            "Cannot migrate requested class: " + name + " from " + source.path,
+                            failure);
+            throw failure;
+        }
     }
 
     @Override

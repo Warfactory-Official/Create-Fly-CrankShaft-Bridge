@@ -15,6 +15,7 @@ import org.objectweb.asm.tree.MethodNode;
 import org.objectweb.asm.tree.TypeInsnNode;
 import org.objectweb.asm.tree.VarInsnNode;
 
+import java.util.Arrays;
 import java.util.Set;
 
 /** Removes embedded renderer ownership while preserving Create's mixed lifecycle hooks. */
@@ -146,6 +147,7 @@ public final class EngineTakeover {
                                     + "impl/visualization/VisualizationEventHandler",
                             "onEntityLeaveLevel");
             case "MinecraftMixin" -> {
+                removeExecutorShutdown(output);
                 removeStaticCall(
                         method(output, "tick"),
                         NamespaceRemapper.EMBEDDED + "impl/visualization/VisualizationEventHandler",
@@ -190,6 +192,42 @@ public final class EngineTakeover {
             default -> {}
         }
         return output;
+    }
+
+    private static void removeExecutorShutdown(ClassNode node) {
+        // The embedded executor is never started; CrankShaft owns its replacement.
+        node.methods.removeIf(
+                method -> {
+                    if (!method.name.equals("onStopping")) return false;
+                    var instructions =
+                            Arrays.stream(method.instructions.toArray())
+                                    .filter(instruction -> instruction.getOpcode() >= 0)
+                                    .toList();
+                    String executor = NamespaceRemapper.EMBEDDED + "impl/task/TaskExecutorImpl";
+                    if (!method.desc.equals(
+                                    "(Lorg/spongepowered/asm/mixin/injection/callback/CallbackInfo;)V")
+                            || instructions.size() != 3
+                            || !(instructions.get(0) instanceof MethodInsnNode get)
+                            || get.getOpcode() != Opcodes.INVOKESTATIC
+                            || !get.owner.equals(
+                                    NamespaceRemapper.EMBEDDED + "impl/task/FlwTaskExecutor")
+                            || !get.name.equals("get")
+                            || !get.desc.equals("()L" + executor + ";")
+                            || !(instructions.get(1) instanceof MethodInsnNode shutdown)
+                            || shutdown.getOpcode() != Opcodes.INVOKEINTERFACE
+                            || !shutdown.owner.equals(executor)
+                            || !shutdown.name.equals("shutdown")
+                            || !shutdown.desc.equals("()V")
+                            || instructions.get(2).getOpcode() != Opcodes.RETURN) {
+                        throw new IllegalArgumentException(
+                                "Unsupported embedded executor shutdown hook: "
+                                        + node.name
+                                        + '.'
+                                        + method.name
+                                        + method.desc);
+                    }
+                    return true;
+                });
     }
 
     private static void removeInitializer(ClassNode node, String initializer) {

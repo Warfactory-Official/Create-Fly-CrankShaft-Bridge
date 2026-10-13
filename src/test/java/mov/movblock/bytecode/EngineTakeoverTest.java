@@ -6,8 +6,11 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.condition.EnabledIfSystemProperty;
+import org.objectweb.asm.Opcodes;
 import org.objectweb.asm.tree.ClassNode;
+import org.objectweb.asm.tree.InsnNode;
 import org.objectweb.asm.tree.MethodInsnNode;
+import org.objectweb.asm.tree.MethodNode;
 import org.objectweb.asm.tree.TypeInsnNode;
 
 import java.nio.file.Path;
@@ -70,6 +73,8 @@ class EngineTakeoverTest {
                         "com/zurrtum/create/client/catnip/render/EntityBlockLayer",
                         "clear"));
         ClassNode minecraft = prepared.classes().get(EngineTakeover.MIXINS + "MinecraftMixin");
+        assertFalse(
+                minecraft.methods.stream().anyMatch(method -> method.name.equals("onStopping")));
         assertTrue(
                 calls(
                         minecraft,
@@ -93,6 +98,46 @@ class EngineTakeoverTest {
                         "position"));
         // Original indexing is unchanged by preparation.
         assertTrue(original.classes().containsKey(NamespaceRemapper.EMBEDDED + "impl/Flywheel"));
+    }
+
+    @Test
+    @EnabledIfSystemProperty(named = "bridge.createJar", matches = ".+")
+    void refusesShutdownHooksWithAdditionalSideEffects() throws Exception {
+        ClassIndex original = new ClassIndex();
+        original.read(Path.of(System.getProperty("bridge.createJar")));
+        ClassNode minecraft = original.classes().get(EngineTakeover.MIXINS + "MinecraftMixin");
+        minecraft.methods.removeIf(method -> method.name.equals("onStopping"));
+        var hook =
+                new MethodNode(
+                        Opcodes.ACC_PRIVATE,
+                        "onStopping",
+                        "(Lorg/spongepowered/asm/mixin/injection/callback/CallbackInfo;)V",
+                        null,
+                        null);
+        hook.instructions.add(
+                new MethodInsnNode(
+                        Opcodes.INVOKESTATIC,
+                        NamespaceRemapper.EMBEDDED + "impl/task/FlwTaskExecutor",
+                        "get",
+                        "()L" + NamespaceRemapper.EMBEDDED + "impl/task/TaskExecutorImpl;",
+                        false));
+        hook.instructions.add(
+                new MethodInsnNode(
+                        Opcodes.INVOKEINTERFACE,
+                        NamespaceRemapper.EMBEDDED + "impl/task/TaskExecutorImpl",
+                        "shutdown",
+                        "()V",
+                        true));
+        hook.instructions.add(
+                new MethodInsnNode(
+                        Opcodes.INVOKESTATIC, "fixture/OtherOwner", "close", "()V", false));
+        hook.instructions.add(new InsnNode(Opcodes.RETURN));
+        minecraft.methods.add(hook);
+        var failure =
+                assertThrows(
+                        IllegalArgumentException.class,
+                        () -> new EngineTakeover().rewrite(minecraft));
+        assertTrue(failure.getMessage().contains("executor shutdown hook"));
     }
 
     @Test
