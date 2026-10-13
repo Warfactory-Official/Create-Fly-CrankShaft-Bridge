@@ -72,6 +72,17 @@ public final class NamespaceRemapper extends Remapper {
                             "Missing native instance infrastructure: " + nativeType);
                 }
                 types.put(name, nativeType);
+            } else if (EngineTakeover.nativeTaskImplementation(name)) {
+                String suffix = name.substring(EMBEDDED.length());
+                String nativeType =
+                        NATIVE
+                                + (suffix.equals("impl/task/ParallelTaskExecutor")
+                                        ? "impl/task/ForkJoinPoolTaskExecutor"
+                                        : suffix);
+                if (!target.classes().containsKey(nativeType))
+                    throw new IllegalArgumentException(
+                            "Missing native task infrastructure: " + nativeType);
+                types.put(name, nativeType);
             } else if (EngineTakeover.retainedImplementation(name)) {
                 types.put(name, ADAPTERS + name.substring(EMBEDDED.length()));
             } else if (name.startsWith(EMBEDDED + "api/")) {

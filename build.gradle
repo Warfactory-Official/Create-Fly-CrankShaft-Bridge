@@ -57,7 +57,6 @@ sourceSets {
 }
 
 configurations {
-    shrinker
     neoforgeImplementation.extendsFrom implementation
     neoforgeTestImplementation.extendsFrom neoforgeImplementation, testImplementation
     neoforgeTestRuntimeOnly.extendsFrom testRuntimeOnly
@@ -67,7 +66,6 @@ configurations {
 }
 
 dependencies {
-    shrinker 'com.guardsquare:proguard-base:7.10.0'
     testImplementation sourceSets.gametest.output
     neoforgeCompileOnly "net.neoforged.fancymodloader:loader:${neo_loader_version}"
     neoforgeTestImplementation "net.neoforged.fancymodloader:loader:${neo_loader_version}"
@@ -98,50 +96,9 @@ dependencies {
 }
 
 tasks.named('jar', Jar) {
-    archiveClassifier = 'dev'
     from sourceSets.neoforge.output
     manifest.attributes('FMLModType': 'LIBRARY', 'Automatic-Module-Name': 'mov.movblock.bridge')
 }
-
-def productionJar = layout.buildDirectory.file("libs/${project.name}-${project.version}.jar")
-def shrinkReports = layout.buildDirectory.dir('reports/shrinker')
-def shrinkLibraries = files(configurations.compileClasspath, configurations.neoforgeCompileClasspath)
-def shrinkJava = javaToolchains.launcherFor { languageVersion = JavaLanguageVersion.of(25) }
-
-tasks.register('minifyJar', JavaExec) {
-    group = 'build'
-    description = 'Shrink and obfuscate the universal production jar.'
-    dependsOn tasks.named('jar')
-    classpath = configurations.shrinker
-    mainClass = 'proguard.ProGuard'
-    javaLauncher = shrinkJava
-    maxHeapSize = '2g'
-    inputs.file 'proguard.pro'
-    inputs.file tasks.named('jar', Jar).flatMap { it.archiveFile }
-    inputs.files shrinkLibraries
-    inputs.dir shrinkJava.map { it.metadata.installationPath.dir('jmods') }
-    outputs.file productionJar
-    outputs.dir shrinkReports
-    doFirst {
-        def reports = shrinkReports.get().asFile
-        reports.mkdirs()
-        args = ['@' + file('proguard.pro').absolutePath,
-                '-injars', tasks.named('jar', Jar).get().archiveFile.get().asFile.absolutePath,
-                '-outjars', productionJar.get().asFile.absolutePath,
-                '-printmapping', new File(reports, 'mapping.txt').absolutePath,
-                '-printusage', new File(reports, 'removed.txt').absolutePath,
-                '-printseeds', new File(reports, 'entrypoints.txt').absolutePath]
-        shrinkLibraries.files.sort().each { library ->
-            args '-libraryjars', library.absolutePath + '(!module-info.class)'
-        }
-        def jmods = shrinkJava.get().metadata.installationPath.dir('jmods').asFile
-        fileTree(jmods).matching { include '*.jmod' }.files.sort().each { module ->
-            args '-libraryjars', module.absolutePath + '(!**.jar;!module-info.class)'
-        }
-    }
-}
-
-tasks.named('assemble') { dependsOn tasks.named('minifyJar') }
 
 tasks.register('neoforgeClientTestJar', Jar) {
     archiveClassifier = 'neoforge-client-test'
@@ -193,8 +150,8 @@ tasks.register('verifyProductionArtifacts') {
     group = 'verification'
     description = 'Reject development tooling or references in production jars and sources.'
     def artifacts = [tasks.named('jar', Jar).flatMap { it.archiveFile },
-                     tasks.named('sourcesJar', Jar).flatMap { it.archiveFile }, productionJar]
-    dependsOn tasks.named('jar'), tasks.named('sourcesJar'), tasks.named('minifyJar')
+                     tasks.named('sourcesJar', Jar).flatMap { it.archiveFile }]
+    dependsOn tasks.named('jar'), tasks.named('sourcesJar')
     inputs.files artifacts
     doLast {
         def packages = ['cli', 'audit', 'diagnostics', 'clienttest'].collect {
@@ -400,26 +357,6 @@ tasks.register('verifyIssue8', JavaExec) {
                 '--output', directory.resolve('migrated').toString()
         (addons + nested).each {
             args '--input', it.toString()
-        }
-    }
-}
-
-tasks.register('verifyMinifiedCorpus', JavaExec) {
-    group = 'verification'
-    description = 'Compare every pinned Fabric class emitted by the minified and source compilers.'
-    dependsOn tasks.named('minifyJar'), tasks.named('verifyIssue8')
-    classpath = sourceSets.gametest.runtimeClasspath
-    mainClass = 'mov.movblock.cli.MinifiedCorpusMain'
-    maxHeapSize = '3g'
-    doFirst {
-        def corpus = new JsonSlurper().parse(file('compatibility/issue-8.json'))
-        def directory = layout.buildDirectory.dir('compatibility/issue-8').get().asFile
-        args productionJar.get().asFile.absolutePath,
-                shrinkReports.get().file('mapping.txt').asFile.absolutePath,
-                new File(directory, corpus.target.filename).absolutePath,
-                file(project.createJar).absolutePath
-        (corpus.addons + corpus.nested).each {
-            args new File(directory, it.filename).absolutePath
         }
     }
 }

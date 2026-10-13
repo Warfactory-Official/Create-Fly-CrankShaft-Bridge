@@ -148,6 +148,7 @@ public final class MigrationAudit {
                 }
                 if (reference.startsWith(NamespaceRemapper.EMBEDDED + "impl/")
                                 && !EngineTakeover.retainedImplementation(reference)
+                                && !EngineTakeover.nativeTaskImplementation(reference)
                         || reference.startsWith(NamespaceRemapper.EMBEDDED + "backend/")) {
                     blockers.add(
                             node.name

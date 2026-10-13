@@ -28,17 +28,31 @@ public final class ResourceMigration {
     private final NamespaceRemapper names;
     private final Set<String> nativeResources;
     private final Map<String, Kind> declarations;
+    private final AddonResources addons;
 
     ResourceMigration(
             NamespaceRemapper names, Set<String> nativeResources, Map<String, Kind> declarations) {
+        this(names, nativeResources, declarations, new AddonResources(Map.of()));
+    }
+
+    private ResourceMigration(
+            NamespaceRemapper names,
+            Set<String> nativeResources,
+            Map<String, Kind> declarations,
+            AddonResources addons) {
         this.names = names;
         this.nativeResources = Set.copyOf(nativeResources);
         this.declarations = Map.copyOf(declarations);
+        this.addons = addons;
     }
 
     static ResourceMigration forJar(
             NamespaceRemapper names, Set<String> nativeResources, ZipFile jar) throws IOException {
-        return new ResourceMigration(names, nativeResources, declarations(jar));
+        return new ResourceMigration(
+                names,
+                nativeResources,
+                declarations(jar),
+                new AddonResources(readObject(jar, "fabric.mod.json")));
     }
 
     public static Set<String> metadataResources(ZipFile jar) throws IOException {
@@ -99,6 +113,7 @@ public final class ResourceMigration {
     }
 
     public byte[] rewrite(String path, byte[] bytes) {
+        if (addons.handles(path)) return addons.rewrite(path, bytes);
         if (path.equals(GLOWING_VERTEX_SHADER)) {
             String source = new String(bytes, StandardCharsets.UTF_8);
             var lightInput = LIGHT_INPUT.matcher(source);
@@ -199,7 +214,7 @@ public final class ResourceMigration {
     }
 
     @SuppressWarnings("unchecked")
-    private static Map<String, Object> object(Object value) {
+    static Map<String, Object> object(Object value) {
         return (Map<String, Object>) value;
     }
 }

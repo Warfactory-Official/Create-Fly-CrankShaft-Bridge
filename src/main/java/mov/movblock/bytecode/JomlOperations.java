@@ -107,6 +107,14 @@ final class JomlOperations {
     static boolean readonlyReceiver(MethodInsnNode call) {
         Type result = Type.getReturnType(call.desc);
         return readonlyType(Type.getObjectType(call.owner))
+                || call.owner.equals("org/joml/Matrix4f")
+                        && Set.of("transformPosition", "transformDirection", "transformProject")
+                                .contains(call.name)
+                        && Set.of(
+                                        "(FFFLorg/joml/Vector3f;)Lorg/joml/Vector3f;",
+                                        "(Lorg/joml/Vector3fc;Lorg/joml/Vector3f;)Lorg/joml/Vector3f;",
+                                        "(Lorg/joml/Vector3f;)Lorg/joml/Vector3f;")
+                                .contains(call.desc)
                 || call.owner.startsWith("org/joml/")
                         && Type.getArgumentTypes(call.desc).length == 0
                         && result.getSort() > Type.VOID

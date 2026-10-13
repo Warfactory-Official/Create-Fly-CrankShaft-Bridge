@@ -52,6 +52,30 @@
       "filename": "PowerGrid-0.6.2.1+fly-mc26.2.jar",
       "url": "https://github.com/chaevsfe/PowerGrid/releases/download/0.6.2.1%2Bfly-mc26.2/PowerGrid-0.6.2.1%2Bfly-mc26.2.jar",
       "sha256": "659f1328ed24cdefcb95492852f2c539077b3c62463f9bd0dae6164d9f20a63b"
+    },
+    {
+      "repo": "Lucahthecreator/copycats--createfly-fabric-port",
+      "filename": "Copycats-Fabric-26.2-v1.13.jar",
+      "url": "https://www.cursemaven.com/curse/maven/createfly-copycats-port-1569572/8804611/createfly-copycats-port-1569572-8804611.jar",
+      "sha256": "1922db10a49dfab42c4c272fbaee41cdc149287cd08ca84148b497e598029858"
+    },
+    {
+      "repo": "GravisLudio/create-dragons-plus-fly-26.2",
+      "filename": "create-dragons-plus-fly-26.2-rc-2-1.11.4-p2.jar",
+      "url": "https://www.cursemaven.com/curse/maven/create-dragons-plus-fly-1679777/8797148/create-dragons-plus-fly-1679777-8797148.jar",
+      "sha256": "8e4efe4c54f74c9fa445f8d29e388c85c4c5727ea6b5e0c37d4e0a4a8bc0e74c"
+    },
+    {
+      "repo": "GravisLudio/create-enchantment-industry-fly-26.2",
+      "filename": "create-enchantment-industry-fly-26.2-rc-2-2.5.2-p2.jar",
+      "url": "https://www.cursemaven.com/curse/maven/create-enchantment-industry-fly-1679400/8958951/create-enchantment-industry-fly-1679400-8958951.jar",
+      "sha256": "593033e8d7acb7f1d2577d07a84aba8cd7f6b1f94faacead9cad8265a47ada35"
+    },
+    {
+      "repo": "FmStudios-MC/create-new-age-fly",
+      "filename": "create-new-age-fly-1.2.1-fly.26.2.jar",
+      "url": "https://www.cursemaven.com/curse/maven/create-new-age-fly-port-1717825/9050023/create-new-age-fly-port-1717825-9050023.jar",
+      "sha256": "c751185f709cfaf6ee6be704fe60ca2688da757beaaa4489cc4eb07bf78ef2c7"
     }
   ],
   "nested": [
@@ -67,9 +91,5 @@
       "filename": "CreateReiViewer-1.0.2+fly-mc26.2.jar",
       "sha256": "563984a3e04675f10ee2bdb4a8e3e7c8ae49eea40ee76e39ba6fd112a0b25428"
     }
-  ],
-  "unavailable": [
-    "https://github.com/GravisLudio/create-enchantment-industry-fly-26.2",
-    "https://github.com/GravisLudio/create-dragons-plus-fly-26.2"
   ]
 }

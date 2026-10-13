@@ -12,6 +12,7 @@ public final class InstanceMigrationCompiler {
     public static boolean requiresDefinitionRewrite(String name) {
         return TransformSpecializer.requiresDefinitionRewrite(name)
                 || GuiRendererRegistrations.requiresDefinitionRewrite(name)
+                || GuiTextureOwnership.requiresDefinitionRewrite(name)
                 || ClientBehaviourRelocation.requiresDefinitionRewrite(name);
     }
 

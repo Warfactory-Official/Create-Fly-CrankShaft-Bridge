@@ -46,6 +46,15 @@ public final class EngineTakeover {
                     "compat/IrisCompat",
                     "compat/OptifineCompat",
                     "compat/IrisCompat$Internals");
+    private static final Set<String> NATIVE_TASK_IMPLEMENTATIONS =
+            Set.of(
+                    NamespaceRemapper.EMBEDDED + "impl/task/FlwTaskExecutor",
+                    NamespaceRemapper.EMBEDDED + "impl/task/TaskExecutorImpl",
+                    NamespaceRemapper.EMBEDDED + "impl/task/ParallelTaskExecutor");
+
+    public static boolean nativeTaskImplementation(String name) {
+        return NATIVE_TASK_IMPLEMENTATIONS.contains(name);
+    }
 
     public static boolean retainedImplementation(String name) {
         return name.startsWith(NamespaceRemapper.EMBEDDED + "impl/")
@@ -57,6 +66,7 @@ public final class EngineTakeover {
         return name.startsWith(NamespaceRemapper.EMBEDDED + "backend/")
                 || name.startsWith(NamespaceRemapper.EMBEDDED + "impl/")
                         && !retainedImplementation(name)
+                        && !nativeTaskImplementation(name)
                 || name.startsWith(VANILLIN)
                 || name.startsWith(MIXINS)
                         && RETIRED_MIXINS.contains(name.substring(MIXINS.length()));

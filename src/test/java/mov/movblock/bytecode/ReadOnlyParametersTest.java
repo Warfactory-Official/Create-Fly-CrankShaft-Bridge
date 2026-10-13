@@ -1,14 +1,19 @@
 package mov.movblock.bytecode;
 
+import static org.junit.jupiter.api.Assertions.assertArrayEquals;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertInstanceOf;
+import static org.junit.jupiter.api.Assertions.assertSame;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import dev.engine_room.flywheel.api.instance.InstanceHandle;
 import fixture.NativeHandle;
 import org.joml.Matrix4f;
+import org.joml.Vector3f;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.ValueSource;
 import org.lwjgl.system.MemoryUtil;
 import org.objectweb.asm.Opcodes;
 import org.objectweb.asm.tree.ClassNode;
@@ -25,6 +30,70 @@ import java.util.Map;
 import java.util.function.LongConsumer;
 
 class ReadOnlyParametersTest {
+    @ParameterizedTest
+    @ValueSource(strings = {"transformPosition", "transformDirection", "transformProject"})
+    void readsOwnedPoseIntoADestinationWithoutPublishingOrChangingNativeStorage(String operation)
+            throws Exception {
+        ClassIndex classes = index();
+        String owner = "fixture/CompositeFixture";
+        MethodNode read =
+                new MethodNode(
+                        Opcodes.ACC_PUBLIC,
+                        "readPose",
+                        "(FFFLorg/joml/Vector3f;)Lorg/joml/Vector3f;",
+                        null,
+                        null);
+        read.instructions.add(new VarInsnNode(Opcodes.ALOAD, 0));
+        read.instructions.add(
+                new FieldInsnNode(Opcodes.GETFIELD, owner, "pose", "Lorg/joml/Matrix4f;"));
+        for (int argument = 1; argument <= 3; argument++)
+            read.instructions.add(new VarInsnNode(Opcodes.FLOAD, argument));
+        read.instructions.add(new VarInsnNode(Opcodes.ALOAD, 4));
+        read.instructions.add(
+                new MethodInsnNode(
+                        Opcodes.INVOKEVIRTUAL, "org/joml/Matrix4f", operation, read.desc, false));
+        read.instructions.add(new InsnNode(Opcodes.ARETURN));
+        read.maxStack = 5;
+        read.maxLocals = 5;
+        classes.classes().get(owner).methods.add(read);
+        Class<?> type =
+                NativeAbiTest.loader(compile(classes)).loadClass("fixture.CompositeFixture");
+        long pointer = MemoryUtil.nmemCallocChecked(1, 128);
+        try {
+            NativeHandle handle = new NativeHandle(0);
+            Object instance = type.getConstructor(InstanceHandle.class).newInstance(handle);
+            handle.move(pointer);
+            ((LongConsumer) type.getMethod("writer").invoke(null)).accept(pointer);
+            Matrix4f pose = new Matrix4f().translation(2, 3, 4);
+            type.getMethod("setTransform", org.joml.Matrix4fc.class).invoke(instance, pose);
+            byte[] before = new byte[128];
+            MemoryUtil.memByteBuffer(pointer, 128).get(before);
+            int queries = handle.pointerQueries();
+            Vector3f destination = new Vector3f();
+            assertSame(
+                    destination,
+                    type.getMethod(
+                                    "readPose",
+                                    float.class,
+                                    float.class,
+                                    float.class,
+                                    Vector3f.class)
+                            .invoke(instance, 5f, 6f, 7f, destination));
+            assertEquals(
+                    operation.equals("transformDirection")
+                            ? new Vector3f(5, 6, 7)
+                            : new Vector3f(7, 9, 11),
+                    destination);
+            byte[] after = new byte[128];
+            MemoryUtil.memByteBuffer(pointer, 128).get(after);
+            assertArrayEquals(before, after);
+            assertEquals(queries, handle.pointerQueries());
+            assertEquals(pose, type.getField("pose").get(instance));
+        } finally {
+            MemoryUtil.nmemFree(pointer);
+        }
+    }
+
     @Test
     void admitsAProvenLateSubclassAndCachesItsDispatchProof() throws Exception {
         ClassIndex classes = index();

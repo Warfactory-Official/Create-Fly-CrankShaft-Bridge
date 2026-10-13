@@ -20,9 +20,12 @@ import net.minecraft.resources.Identifier;
 import net.minecraft.world.item.ItemStack;
 import net.minecraft.world.level.block.state.properties.BlockStateProperties;
 
+import java.util.Arrays;
+import java.util.List;
 import java.util.Map;
 import java.util.Set;
 import java.util.stream.Collectors;
+import java.util.stream.Stream;
 
 public final class BridgeClientTest implements FabricClientGameTest {
     private record AddonSample(String block, BlockPos position, String visual) {}
@@ -62,6 +65,49 @@ public final class BridgeClientTest implements FabricClientGameTest {
                 "com.zurrtum.create.client.content.trains.bogey.BogeyBlockEntityVisual")
     };
     private static final BlockPos FOLDING_DOOR = new BlockPos(-10, 4, 0);
+    private static final List<AddonSample> SAMPLES =
+            Stream.concat(
+                            Arrays.stream(ADDON_SAMPLES),
+                            Stream.of(
+                                            new AddonSample(
+                                                    "copycats:copycat_cogwheel",
+                                                    new BlockPos(-10, 4, 9),
+                                                    "com.copycatsplus.copycats.content.copycat.cogwheel.CopycatCogWheelVisual"),
+                                            new AddonSample(
+                                                    "copycats:copycat_shaft",
+                                                    new BlockPos(-7, 4, 9),
+                                                    null),
+                                            new AddonSample(
+                                                    "create_dragons_plus:fluid_hatch",
+                                                    new BlockPos(-4, 4, 9),
+                                                    null),
+                                            new AddonSample(
+                                                    "create_enchantment_industry:blaze_enchanter",
+                                                    new BlockPos(-1, 4, 9),
+                                                    "plus.dragons.createdragonsplus.common.processing.blaze.BlazeBlockVisual"),
+                                            new AddonSample(
+                                                    "create_enchantment_industry:classic_blaze_enchanter",
+                                                    new BlockPos(2, 4, 9),
+                                                    "plus.dragons.createenchantmentindustry.common.processing.classic_enchanter.ClassicBlazeEnchanterVisual"),
+                                            new AddonSample(
+                                                    "create_enchantment_industry:printer",
+                                                    new BlockPos(5, 4, 9),
+                                                    null),
+                                            new AddonSample(
+                                                    "create_new_age:stirling_engine",
+                                                    new BlockPos(8, 4, 9),
+                                                    "org.antarcticgardens.cna.client.render.StirlingEngineVisual"))
+                                    .filter(
+                                            sample ->
+                                                    FabricLoader.getInstance()
+                                                            .isModLoaded(
+                                                                    sample.block()
+                                                                            .substring(
+                                                                                    0,
+                                                                                    sample.block()
+                                                                                            .indexOf(
+                                                                                                    ':')))))
+                    .toList();
 
     @Override
     public void runTest(ClientGameTestContext context) {
@@ -97,6 +143,7 @@ public final class BridgeClientTest implements FabricClientGameTest {
             server.runCommand("time set noon");
             server.runCommand("weather clear");
             server.runCommand("fill -12 3 -3 12 3 10 minecraft:stone");
+            AddonCompatibilityChecks.place(server);
             server.runCommand("setblock 0 4 0 create:creative_motor[facing=south]");
             server.runCommand("setblock 0 4 1 create:shaft[axis=z]");
             server.runCommand("setblock 0 4 2 create:cogwheel[axis=z]");
@@ -104,7 +151,7 @@ public final class BridgeClientTest implements FabricClientGameTest {
                     "setblock -10 4 0 create:andesite_door[half=lower,facing=south,hinge=left]");
             server.runCommand(
                     "setblock -10 5 0 create:andesite_door[half=upper,facing=south,hinge=left]");
-            for (AddonSample sample : ADDON_SAMPLES) {
+            for (AddonSample sample : SAMPLES) {
                 BlockPos position = sample.position();
                 server.runCommand(
                         "setblock "
@@ -147,6 +194,7 @@ public final class BridgeClientTest implements FabricClientGameTest {
             context.waitTicks(40);
             context.waitFor(client -> sampleVisualsReady());
             context.runOnClient(client -> checkSamples("before_reload"));
+            AddonCompatibilityChecks.check(context, server, "before_reload");
             checkFoldingDoor(context, server, "before_reload");
             if (ntm) {
                 context.waitFor(client -> ntmVisualsPresent());
@@ -162,6 +210,7 @@ public final class BridgeClientTest implements FabricClientGameTest {
             context.waitTicks(40);
             context.waitFor(client -> sampleVisualsReady());
             context.runOnClient(client -> checkSamples("after_reload"));
+            AddonCompatibilityChecks.check(context, server, "after_reload");
             checkFoldingDoor(context, server, "after_reload");
             if (ntm) {
                 context.waitFor(client -> ntmVisualsPresent());
@@ -182,6 +231,7 @@ public final class BridgeClientTest implements FabricClientGameTest {
                 SceneAssertions.assertNtmBodies(after);
             }
         }
+        AddonCompatibilityChecks.checkShutdownOwnership(context);
         System.out.println("BRIDGE_CLIENT_TEST_PASSED");
     }
 
@@ -233,7 +283,7 @@ public final class BridgeClientTest implements FabricClientGameTest {
     private static boolean sampleVisualsReady() {
         var client = Minecraft.getInstance();
         Map<?, ?> visuals = sampleVisuals();
-        for (AddonSample sample : ADDON_SAMPLES) {
+        for (AddonSample sample : SAMPLES) {
             if (sample.visual() == null) continue;
             var blockEntity = client.level.getBlockEntity(sample.position());
             Object visual = visuals.get(blockEntity);
@@ -246,7 +296,7 @@ public final class BridgeClientTest implements FabricClientGameTest {
     private static void checkSamples(String stage) {
         var client = Minecraft.getInstance();
         Map<?, ?> visuals = sampleVisuals();
-        for (AddonSample sample : ADDON_SAMPLES) {
+        for (AddonSample sample : SAMPLES) {
             BlockPos position = sample.position();
             String actual =
                     BuiltInRegistries.BLOCK

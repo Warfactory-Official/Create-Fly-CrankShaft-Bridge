@@ -95,6 +95,30 @@ public final class PlatformAdapters {
             }
             MethodSources sources = null;
             for (AbstractInsnNode instruction : method.instructions.toArray()) {
+                if (instruction instanceof MethodInsnNode stop
+                        && stop.getOpcode() == Opcodes.INVOKEVIRTUAL
+                        && stop.owner.equals(
+                                NamespaceRemapper.EMBEDDED + "impl/task/ParallelTaskExecutor")
+                        && stop.name.equals("stopWorkers")
+                        && stop.desc.equals("()V")) {
+                    method.instructions.insertBefore(
+                            stop,
+                            new MethodInsnNode(
+                                    Opcodes.INVOKEVIRTUAL,
+                                    NamespaceRemapper.NATIVE + "impl/task/ForkJoinPoolTaskExecutor",
+                                    "forkJoinPool",
+                                    "()Ljava/util/concurrent/ForkJoinPool;",
+                                    false));
+                    method.instructions.set(
+                            stop,
+                            new MethodInsnNode(
+                                    Opcodes.INVOKEVIRTUAL,
+                                    "java/util/concurrent/ForkJoinPool",
+                                    "shutdown",
+                                    "()V",
+                                    false));
+                    continue;
+                }
                 if (adapted
                         && instruction instanceof FieldInsnNode field
                         && field.getOpcode() == Opcodes.GETSTATIC

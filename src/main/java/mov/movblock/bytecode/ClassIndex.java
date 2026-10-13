@@ -1,5 +1,6 @@
 package mov.movblock.bytecode;
 
+import mov.movblock.resources.MetadataJson;
 import org.objectweb.asm.ClassReader;
 import org.objectweb.asm.Opcodes;
 import org.objectweb.asm.tree.ClassNode;
@@ -8,12 +9,16 @@ import org.objectweb.asm.tree.MethodNode;
 
 import java.io.IOException;
 import java.io.UncheckedIOException;
+import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.Collections;
 import java.util.Comparator;
+import java.util.HashMap;
 import java.util.Map;
+import java.util.Set;
 import java.util.TreeMap;
+import java.util.stream.Collectors;
 import java.util.zip.ZipEntry;
 import java.util.zip.ZipFile;
 
@@ -21,6 +26,7 @@ public final class ClassIndex {
     private final Map<String, ClassNode> classes = new TreeMap<>();
     private final Map<String, String> origins = new TreeMap<>();
     private final Map<String, ClassNode> platformClasses = new TreeMap<>();
+    private final Map<Path, Map<String, String>> inputNames = new HashMap<>();
 
     public void read(Path source) throws IOException {
         if (Files.isDirectory(source)) {
@@ -34,6 +40,8 @@ public final class ClassIndex {
             }
         } else {
             try (ZipFile jar = new ZipFile(source.toFile())) {
+                Map<String, String> variants = screenVariants(jar);
+                inputNames.put(source.toAbsolutePath().normalize(), variants);
                 for (var entry :
                         jar.stream()
                                 .filter(
@@ -44,11 +52,58 @@ public final class ClassIndex {
                                 .sorted(Comparator.comparing(ZipEntry::getName))
                                 .toList()) {
                     try (var stream = jar.getInputStream(entry)) {
-                        add(stream.readAllBytes(), source + "!" + entry.getName());
+                        add(
+                                ScreenVariants.rewrite(stream.readAllBytes(), variants),
+                                source + "!" + entry.getName());
                     }
                 }
             }
         }
+    }
+
+    public String inputName(Path input, String name) {
+        return inputNames
+                .getOrDefault(input.toAbsolutePath().normalize(), Map.of())
+                .getOrDefault(name, name);
+    }
+
+    private Map<String, String> screenVariants(ZipFile jar) {
+        Set<String> own =
+                jar.stream()
+                        .filter(
+                                entry ->
+                                        entry.getName().endsWith(".class")
+                                                && !entry.getName()
+                                                        .startsWith("META-INF/versions/"))
+                        .map(entry -> entry.getName().substring(0, entry.getName().length() - 6))
+                        .collect(Collectors.toSet());
+        return ScreenVariants.names(
+                own,
+                name -> {
+                    try (var stream = jar.getInputStream(jar.getEntry(name + ".class"))) {
+                        return new ClassReader(stream).getSuperName();
+                    } catch (IOException failure) {
+                        throw new UncheckedIOException(failure);
+                    }
+                },
+                classes.keySet(),
+                name -> {
+                    ClassNode node = classes.get(name);
+                    return node == null ? null : node.superName;
+                },
+                () -> {
+                    try (var stream = jar.getInputStream(jar.getEntry("fabric.mod.json"))) {
+                        return (String)
+                                ((Map<?, ?>)
+                                                MetadataJson.read(
+                                                        new String(
+                                                                stream.readAllBytes(),
+                                                                StandardCharsets.UTF_8)))
+                                        .get("id");
+                    } catch (IOException failure) {
+                        throw new UncheckedIOException(failure);
+                    }
+                });
     }
 
     public void add(byte[] bytes, String origin) {

@@ -6,6 +6,8 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.condition.EnabledIfSystemProperty;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.ValueSource;
 import org.objectweb.asm.ClassWriter;
 import org.objectweb.asm.Opcodes;
 import org.objectweb.asm.commons.ClassRemapper;
@@ -29,6 +31,155 @@ class ClientBehaviourRelocationTest {
             "com/zurrtum/create/content/kinetics/mixer/MechanicalMixerBlockEntity";
     private static final String BEHAVIOUR =
             "com/zurrtum/create/client/foundation/blockEntity/behaviour/animation/MechanicalMixerAnimationBehaviour";
+
+    @Test
+    void allowsMixinOnLookupOutsideRelocatedConstruction() throws Exception {
+        ClassIndex classes = original();
+        addBehaviourMixin(
+                classes,
+                "get(Lnet/minecraft/world/level/block/entity/BlockEntity;Lcom/zurrtum/create/foundation/blockEntity/behaviour/BehaviourType;)Lcom/zurrtum/create/api/behaviour/BlockEntityBehaviour;");
+        assertTrue(new ClientBehaviourRelocation(classes).contracts().containsKey(ENTITY));
+    }
+
+    @ParameterizedTest
+    @ValueSource(strings = {"<init>", "<clinit>", "unload", "read", "*", "<init>(*)V"})
+    void rejectsMixinChangingConstructionOrPretickCallbacks(String selector) throws Exception {
+        ClassIndex classes = original();
+        addBehaviourMixin(classes, selector);
+        var failure =
+                assertThrows(
+                        IllegalArgumentException.class,
+                        () -> new ClientBehaviourRelocation(classes));
+        assertTrue(failure.getMessage().contains("Mixin"), failure.getMessage());
+    }
+
+    private static void addBehaviourMixin(ClassIndex classes, String selector) {
+        addBehaviourMixin(
+                classes, "com/zurrtum/create/api/behaviour/BlockEntityBehaviour", selector);
+    }
+
+    @Test
+    void rejectsMixinChangingRelocatedBehaviourKey() throws Exception {
+        ClassIndex classes = original();
+        addBehaviourMixin(
+                classes,
+                classes.methodOwner(
+                        BEHAVIOUR,
+                        "getType",
+                        "()Lcom/zurrtum/create/foundation/blockEntity/behaviour/BehaviourType;"),
+                "getType");
+        var failure =
+                assertThrows(
+                        IllegalArgumentException.class,
+                        () -> new ClientBehaviourRelocation(classes));
+        assertTrue(failure.getMessage().contains("getType"), failure.getMessage());
+    }
+
+    private static void addBehaviourMixin(ClassIndex classes, String target, String selector) {
+        ClassWriter mixin = new ClassWriter(0);
+        mixin.visit(
+                Opcodes.V25,
+                Opcodes.ACC_PUBLIC,
+                "fixture/BehaviourMixin",
+                null,
+                "java/lang/Object",
+                null);
+        var annotation = mixin.visitAnnotation("Lorg/spongepowered/asm/mixin/Mixin;", false);
+        var targets = annotation.visitArray("value");
+        targets.visit(null, org.objectweb.asm.Type.getObjectType(target));
+        targets.visitEnd();
+        annotation.visitEnd();
+        var method =
+                mixin.visitMethod(
+                        Opcodes.ACC_PRIVATE | Opcodes.ACC_STATIC, "inject", "()V", null, null);
+        var inject = method.visitAnnotation("Lorg/spongepowered/asm/mixin/injection/Inject;", true);
+        var selectors = inject.visitArray("method");
+        selectors.visit(null, selector);
+        selectors.visitEnd();
+        inject.visitEnd();
+        method.visitCode();
+        method.visitInsn(Opcodes.RETURN);
+        method.visitMaxs(0, 0);
+        method.visitEnd();
+        mixin.visitEnd();
+        classes.add(mixin.toByteArray(), "fixture:behaviour-mixin");
+    }
+
+    @ParameterizedTest
+    @ValueSource(booleans = {false, true})
+    void provesPrivateRegistryCallSitesAndPreservesUnrelatedHelperSideEffects(boolean changed)
+            throws Exception {
+        ClassIndex classes = original();
+        String registryName = "com/zurrtum/create/client/AllBlockEntityBehaviours";
+        ClassNode registry = classes.classes().get(registryName);
+        ClassNode addon = new ClassNode(Opcodes.ASM9);
+        registry.accept(
+                new ClassRemapper(
+                        addon, new SimpleRemapper(registryName, "fixture/AddonBehaviours")));
+        MethodNode helper =
+                addon.methods.stream().filter(m -> m.name.equals("add")).findFirst().orElseThrow();
+        helper.access = Opcodes.ACC_PRIVATE | Opcodes.ACC_STATIC;
+        if (changed) {
+            InsnList mutation = new InsnList();
+            mutation.add(new InsnNode(Opcodes.ICONST_1));
+            mutation.add(new FieldInsnNode(Opcodes.PUTSTATIC, "fixture/External", "state", "I"));
+            helper.instructions.insert(mutation);
+        }
+        classes.add(addon, "fixture:addon-behaviours");
+        addon.methods.removeIf(method -> !method.name.equals("add"));
+        MethodNode register =
+                new MethodNode(
+                        Opcodes.ACC_PUBLIC | Opcodes.ACC_STATIC, "register", "()V", null, null);
+        register.instructions.add(
+                new FieldInsnNode(
+                        Opcodes.GETSTATIC,
+                        "com/zurrtum/create/AllBlockEntityTypes",
+                        "ADJUSTABLE_CHAIN_GEARSHIFT",
+                        "Lnet/minecraft/world/level/block/entity/BlockEntityType;"));
+        register.instructions.add(new InsnNode(Opcodes.ICONST_1));
+        register.instructions.add(
+                new org.objectweb.asm.tree.TypeInsnNode(
+                        Opcodes.ANEWARRAY, "java/util/function/Function"));
+        register.instructions.add(new InsnNode(Opcodes.DUP));
+        register.instructions.add(new InsnNode(Opcodes.ICONST_0));
+        var factory =
+                java.util.Arrays.stream(
+                                classes.findMethod(registryName, "register", "()V")
+                                        .instructions
+                                        .toArray())
+                        .filter(
+                                instruction ->
+                                        instruction
+                                                instanceof
+                                                org.objectweb.asm.tree.InvokeDynamicInsnNode)
+                        .findFirst()
+                        .orElseThrow();
+        register.instructions.add(factory.clone(new java.util.HashMap<>()));
+        register.instructions.add(new InsnNode(Opcodes.AASTORE));
+        register.instructions.add(
+                new MethodInsnNode(
+                        Opcodes.INVOKESTATIC, addon.name, helper.name, helper.desc, false));
+        register.instructions.add(new InsnNode(Opcodes.RETURN));
+        register.maxStack = 5;
+        addon.methods.add(register);
+        var relocation = new ClientBehaviourRelocation(classes);
+        assertTrue(relocation.contracts().containsKey(ENTITY));
+        if (changed) {
+            ClassNode rewritten = relocation.rewrite(addon);
+            MethodNode retained =
+                    rewritten.methods.stream()
+                            .filter(method -> method.name.equals("add"))
+                            .findFirst()
+                            .orElseThrow();
+            assertTrue(
+                    java.util.Arrays.stream(retained.instructions.toArray())
+                            .anyMatch(
+                                    instruction ->
+                                            instruction instanceof FieldInsnNode field
+                                                    && field.getOpcode() == Opcodes.PUTSTATIC
+                                                    && field.owner.equals("fixture/External")));
+        }
+    }
 
     @Test
     void preservesOriginalBootstrapMetadataAcrossDemandReplanning() throws Exception {

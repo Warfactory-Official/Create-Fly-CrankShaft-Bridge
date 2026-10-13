@@ -33,7 +33,9 @@ public final class MigrationPreparation {
             prepared.add(
                     platform.rewrite(
                             gui.rewrite(
-                                    takeover.rewrite(behaviours.rewrite(entry.getValue())),
+                                    GuiTextureOwnership.rewrite(
+                                            takeover.rewrite(behaviours.rewrite(entry.getValue())),
+                                            original),
                                     original)),
                     original.origin(entry.getKey()));
         }

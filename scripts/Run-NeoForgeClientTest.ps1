@@ -107,7 +107,7 @@ try {
 
 Push-Location $projectDirectory
 try {
-    & ./gradlew.bat minifyJar neoforgeClientTestJar neoforgeClientTestBootstrapJar "-PneoClientClasspathFile=$classpathFile" "-PneoCrankshaftJar=$CrankshaftJar" "-PadaptedEngineJar=$engineJar" --console=plain
+    & ./gradlew.bat jar neoforgeClientTestJar neoforgeClientTestBootstrapJar "-PneoClientClasspathFile=$classpathFile" "-PneoCrankshaftJar=$CrankshaftJar" "-PadaptedEngineJar=$engineJar" --console=plain
     if ($LASTEXITCODE -ne 0) { throw 'Bridge/client-test build failed' }
 } finally { Pop-Location }
 $bridgeVersion = ((Get-Content (Join-Path $projectDirectory 'gradle.properties') | Where-Object { $_ -match '^bridge_version=' }) -split '=', 2)[1]

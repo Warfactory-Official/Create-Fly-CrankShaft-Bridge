@@ -21,6 +21,7 @@ param (
     [string]$BridgeJar,
     [ValidatePattern('^[a-zA-Z0-9-]+$')]
     [string]$RunLabel,
+    [string[]]$AddonJars,
     [string[]]$ExtraModJars = @(),
     [switch]$WaterWheelScene,
     [switch]$HeadlampScene,
@@ -129,7 +130,7 @@ $libraries.Add($gameJar)
 $target = if ($CrankshaftJar) { $CrankshaftJar } else { Join-Path $corpusDirectory $corpus.target.filename }
 $compileClasspathFile = Join-Path $testDirectory 'compile-classpath.txt'
 ($libraries + @($target)) | Set-Content -LiteralPath $compileClasspathFile -Encoding utf8NoBOM
-$buildTasks = @('minifyJar', 'clientTestJar', 'stageClientTestDependencies')
+$buildTasks = @('jar', 'clientTestJar', 'stageClientTestDependencies')
 if ($DumpRuntimeBytecode) {
     $buildTasks += 'runtimeDumpAgentJar'
 }
@@ -141,9 +142,12 @@ if ($LASTEXITCODE -ne 0) {
 $version = (Get-Content (Join-Path $projectDirectory 'gradle.properties') | Where-Object { $_ -match '^bridge_version=' }).Split('=')[1]
 $productionJar = if ($BridgeJar) { $BridgeJar } else { Join-Path $projectDirectory ('build/libs/create-fly-crankshaft-bridge-' + $version + '.jar') }
 $testJar = Join-Path $projectDirectory ('build/libs/create-fly-crankshaft-bridge-' + $version + '-client-test.jar')
-$modJars = @($CreateJar, $FabricApiJar, $target, $productionJar, $testJar) + @(
-    $corpus.addons | ForEach-Object { Join-Path $corpusDirectory $_.filename }
-)
+$sceneAddons = if ($PSBoundParameters.ContainsKey('AddonJars')) {
+    $AddonJars
+} else {
+    @($corpus.addons | ForEach-Object { Join-Path $corpusDirectory $_.filename })
+}
+$modJars = @($CreateJar, $FabricApiJar, $target, $productionJar, $testJar) + $sceneAddons
 $modJars += @($SodiumJar, $NtmJar, $NtmNativesJar) | Where-Object { $_ }
 $modJars += $ExtraModJars
 foreach ($path in $modJars) {
@@ -208,6 +212,11 @@ $process = Start-Process @launch
 Write-Output "Client PID $($process.Id); logs: $testDirectory"
 try {
     if (!$process.WaitForExit($TimeoutSeconds * 1000)) {
+        $threadDump = Join-Path $testDirectory 'timeout-threads.log'
+        $jcmd = Join-Path $JavaHome 'bin/jcmd.exe'
+        if (Test-Path -LiteralPath $jcmd) {
+            & $jcmd $process.Id Thread.print > $threadDump 2>&1
+        }
         throw "Client test exceeded $TimeoutSeconds seconds"
     }
     $process.Refresh()

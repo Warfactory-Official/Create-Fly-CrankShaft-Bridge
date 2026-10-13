@@ -89,7 +89,8 @@ public final class JarMigration {
                                 "Signed mod jars require explicit signature handling: " + absolute);
                     }
                     if (path.endsWith(".class")) {
-                        String source = path.substring(0, path.length() - 6);
+                        String source =
+                                original.inputName(absolute, path.substring(0, path.length() - 6));
                         if (EngineTakeover.retired(source) || names.externalDefinition(source)) {
                             continue;
                         }

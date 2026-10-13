@@ -91,7 +91,7 @@ public final class DemandMigration implements AutoCloseable {
             throws IOException {
         this.target = target;
         try {
-            for (MigrationInput input : mods) {
+            for (MigrationInput input : ScreenVariantInput.normalize(mods, create)) {
                 Source source = new Source(input);
                 sources.put(source.path, source);
                 source.input.entries().stream()
@@ -421,6 +421,7 @@ public final class DemandMigration implements AutoCloseable {
         private final Map<String, Boolean> relevantClasses = new HashMap<>();
         private final Map<String, byte[]> rewrittenResources = new HashMap<>();
         private ResourceMigration resources;
+        private AddonResources addonResources;
 
         private Source(MigrationInput input) {
             this.path = input.path().toAbsolutePath().normalize();
@@ -442,6 +443,7 @@ public final class DemandMigration implements AutoCloseable {
         @SuppressWarnings("unchecked")
         private void inspectMixins() throws IOException {
             Map<String, Object> metadata = input.metadata();
+            addonResources = new AddonResources(metadata);
             for (String key : List.of("entrypoints", "languageAdapters")) {
                 String declared = MetadataJson.write(metadata.get(key));
                 if (declared.contains(NamespaceRemapper.EMBEDDED)
@@ -573,6 +575,8 @@ public final class DemandMigration implements AutoCloseable {
         }
 
         public InputStream open(String name) throws IOException {
+            if (addonResources.handles(name))
+                return new ByteArrayInputStream(addonResources.rewrite(name, raw(name)));
             if (name.endsWith(".class")) return new ByteArrayInputStream(classBytes(this, name));
             ResourceMigration.Kind kind = declarations.get(name);
             boolean refmap = false;

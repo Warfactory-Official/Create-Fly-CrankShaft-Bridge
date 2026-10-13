@@ -103,7 +103,8 @@ final class AdaptedNames extends Remapper {
     static String exported(String entry) {
         if (!entry.endsWith(".class")) return entry;
         String name = entry.substring(0, entry.length() - 6);
-        if (EngineTakeover.retired(name)) return null;
+        if (EngineTakeover.retired(name) || EngineTakeover.nativeTaskImplementation(name))
+            return null;
         if (NamespaceRemapper.adaptedNativeLibrary(name)) return null;
         if (!name.startsWith(NamespaceRemapper.EMBEDDED)) return entry;
         String suffix = name.substring(NamespaceRemapper.EMBEDDED.length());

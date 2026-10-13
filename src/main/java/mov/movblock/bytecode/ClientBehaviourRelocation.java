@@ -2,7 +2,9 @@ package mov.movblock.bytecode;
 
 import static mov.movblock.bytecode.Instructions.previous;
 
+import org.objectweb.asm.ClassWriter;
 import org.objectweb.asm.Handle;
+import org.objectweb.asm.MethodVisitor;
 import org.objectweb.asm.Opcodes;
 import org.objectweb.asm.Type;
 import org.objectweb.asm.tree.AbstractInsnNode;
@@ -68,10 +70,12 @@ public final class ClientBehaviourRelocation {
             Handle factory) {}
 
     private final ClassIndex classes;
+    private final ClientRegistrationTypes registrationTypes;
     private final Map<String, List<Registration>> installations = new TreeMap<>();
     private final Map<String, List<Registration>> factoryRewrites = new TreeMap<>();
     private final Map<String, List<String>> contracts = new TreeMap<>();
     private final Map<String, Boolean> renderers = new HashMap<>();
+    private final Set<String> registrationHelpers = new HashSet<>();
 
     public static boolean requiresDefinitionRewrite(String name) {
         return name.equals(SMART) || name.equals(REGISTRATIONS);
@@ -79,6 +83,34 @@ public final class ClientBehaviourRelocation {
 
     public ClientBehaviourRelocation(ClassIndex classes) {
         this.classes = classes;
+        registrationTypes = new ClientRegistrationTypes(classes);
+        MethodNode add =
+                classes.findMethod(
+                        REGISTRATIONS,
+                        "add",
+                        "(Lnet/minecraft/world/level/block/entity/BlockEntityType;[Ljava/util/function/Function;)V");
+        if (add != null) {
+            byte[] reference = registrationBody(add);
+            registrationHelpers.add(REGISTRATIONS + ".add" + add.desc);
+            Set<String> mixinTargets = new HashSet<>();
+            classes.classes()
+                    .values()
+                    .forEach(node -> mixinTargets.addAll(MixinFieldGuard.targets(node)));
+            for (ClassNode node : classes.classes().values())
+                for (MethodNode method : node.methods)
+                    if ((method.access
+                                            & (Opcodes.ACC_PRIVATE
+                                                    | Opcodes.ACC_STATIC
+                                                    | Opcodes.ACC_SYNCHRONIZED
+                                                    | Opcodes.ACC_NATIVE
+                                                    | Opcodes.ACC_ABSTRACT))
+                                    == (Opcodes.ACC_PRIVATE | Opcodes.ACC_STATIC)
+                            && method.desc.equals(add.desc)
+                            && !mixinTargets.contains(node.name)
+                            && method.tryCatchBlocks.isEmpty()
+                            && Arrays.equals(reference, registrationBody(method)))
+                        registrationHelpers.add(node.name + '.' + method.name + method.desc);
+        }
         Set<Dependency> dependencies = new LinkedHashSet<>();
         for (ClassNode node : classes.classes().values()) {
             if (!renderer(node.name)) continue;
@@ -211,16 +243,44 @@ public final class ClientBehaviourRelocation {
         return Map.copyOf(contracts);
     }
 
+    private static byte[] registrationBody(MethodNode method) {
+        ClassWriter writer = new ClassWriter(0);
+        writer.visit(
+                Opcodes.V25, Opcodes.ACC_PUBLIC, "RegistryHelper", null, "java/lang/Object", null);
+        MethodVisitor visitor =
+                writer.visitMethod(Opcodes.ACC_STATIC, "add", method.desc, null, null);
+        visitor.visitCode();
+        method.instructions.accept(
+                new MethodVisitor(Opcodes.ASM9, visitor) {
+                    @Override
+                    public void visitLineNumber(int line, org.objectweb.asm.Label start) {}
+
+                    @Override
+                    public void visitFrame(
+                            int type, int numLocal, Object[] local, int numStack, Object[] stack) {}
+                });
+        visitor.visitMaxs(0, 0);
+        visitor.visitEnd();
+        writer.visitEnd();
+        return writer.toByteArray();
+    }
+
+    private boolean registrationHelper(MethodInsnNode call) {
+        return call.getOpcode() == Opcodes.INVOKESTATIC
+                && registrationHelpers.contains(call.owner + '.' + call.name + call.desc);
+    }
+
     private void verifyRegistryConsumers() {
         for (ClassNode node : classes.classes().values())
             for (MethodNode method : node.methods) {
                 MethodSources sources = null;
                 for (AbstractInsnNode instruction : method.instructions) {
                     if (instruction instanceof MethodInsnNode call
-                            && call.owner.equals(BEHAVIOUR)
-                            && call.name.equals("addClient")) {
+                            && (call.owner.equals(BEHAVIOUR) && call.name.equals("addClient")
+                                    || registrationHelper(call)
+                                            && !call.owner.equals(REGISTRATIONS))) {
                         if (sources == null) sources = new MethodSources(node.name, method);
-                        verifyAdditionalRegistration(node.name, sources, call);
+                        verifyAdditionalRegistration(node.name, method, sources, call);
                     }
                     if (!(instruction instanceof FieldInsnNode field)
                             || field.getOpcode() != Opcodes.GETSTATIC
@@ -230,8 +290,8 @@ public final class ClientBehaviourRelocation {
                     if (!key.owner().equals(BEHAVIOUR)) continue;
                     if (node.name.equals(SMART) && method.name.equals("initialize")
                             || node.name.equals(BEHAVIOUR) && method.name.equals("addClient")
-                            || node.name.equals(REGISTRATIONS) && method.name.equals("add"))
-                        continue;
+                            || registrationHelpers.contains(
+                                    node.name + '.' + method.name + method.desc)) continue;
                     if (sources == null) sources = new MethodSources(node.name, method);
                     for (AbstractInsnNode use : method.instructions) {
                         if (use instanceof MethodInsnNode call) {
@@ -246,7 +306,7 @@ public final class ClientBehaviourRelocation {
                                                     + '.'
                                                     + method.name);
                                 }
-                                verifyAdditionalRegistration(node.name, sources, call);
+                                verifyAdditionalRegistration(node.name, method, sources, call);
                             }
                             for (int argument = 0;
                                     argument < Type.getArgumentTypes(call.desc).length;
@@ -280,27 +340,50 @@ public final class ClientBehaviourRelocation {
     }
 
     private void verifyAdditionalRegistration(
-            String owner, MethodSources sources, MethodInsnNode call) {
-        AbstractInsnNode type = sources.origin(sources.argument(call, 0));
-        if (type instanceof MethodInsnNode accessor && accessor.desc.equals("()Ljava/lang/Object;"))
-            type = sources.origin(sources.receiver(accessor));
-        if (!(type instanceof FieldInsnNode field))
-            throw new IllegalArgumentException(
-                    "Nonconstant additional client registration during relocation: " + owner);
-        var declaration = classes.findField(field.owner, field.name, field.desc);
-        var generic =
-                java.util.regex.Pattern.compile("^L[^<]+<L([^;]+);>;$")
-                        .matcher(declaration.signature == null ? "" : declaration.signature);
-        if (!generic.matches())
-            throw new IllegalArgumentException(
-                    "Unknown additional client registration type during relocation: " + owner);
-        List<Registration> affected =
-                installations.entrySet().stream()
-                        .filter(entry -> classes.isSubclass(generic.group(1), entry.getKey()))
-                        .flatMap(entry -> entry.getValue().stream())
-                        .toList();
+            String owner, MethodNode method, MethodSources sources, MethodInsnNode call) {
+        List<Registration> affected = new ArrayList<>();
+        for (FieldKey type :
+                registrationTypes.fields(owner, method, sources, sources.argument(call, 0))) {
+            String entity = registrationTypes.entity(type);
+            if (entity == null)
+                throw new IllegalArgumentException(
+                        "Unknown additional client registration type during relocation: " + owner);
+            installations.forEach(
+                    (blockEntity, registrations) -> {
+                        if (classes.isSubclass(entity, blockEntity)
+                                || classes.isSubclass(blockEntity, entity))
+                            affected.addAll(registrations);
+                    });
+        }
         if (affected.isEmpty()) return;
         AbstractInsnNode factory = sources.origin(sources.argument(call, 1));
+        if (registrationHelper(call)) {
+            if (!(factory instanceof TypeInsnNode array) || array.getOpcode() != Opcodes.ANEWARRAY)
+                throw new IllegalArgumentException(
+                        "Unproven additional client factory array: " + owner);
+            for (AbstractInsnNode store : method.instructions) {
+                if (store.getOpcode() != Opcodes.AASTORE) continue;
+                var frame = sources.before(store);
+                if (sources.origin(frame.getStack(frame.getStackSize() - 3)) != array) continue;
+                if (affected.stream()
+                        .anyMatch(
+                                entry ->
+                                        entry.owner().equals(owner)
+                                                && entry.method().equals(method.name)
+                                                && entry.descriptor().equals(method.desc)
+                                                && entry.store()
+                                                        == method.instructions.indexOf(store)))
+                    continue;
+                verifyAdditionalFactory(
+                        owner, sources.origin(frame.getStack(frame.getStackSize() - 1)), affected);
+            }
+            return;
+        }
+        verifyAdditionalFactory(owner, factory, affected);
+    }
+
+    private void verifyAdditionalFactory(
+            String owner, AbstractInsnNode factory, List<Registration> affected) {
         if (!(factory instanceof InvokeDynamicInsnNode lambda)
                 || !(lambda.bsmArgs[1] instanceof Handle handle)
                 || handle.getTag() != Opcodes.H_NEWINVOKESPECIAL) {
@@ -338,10 +421,7 @@ public final class ClientBehaviourRelocation {
                         argument++) {
                     if (!sources.origins(sources.argument(call, argument)).contains(array))
                         continue;
-                    if (registrationCall != null
-                            || !call.owner.equals(REGISTRATIONS)
-                            || !call.name.equals("add")
-                            || argument != 1) {
+                    if (registrationCall != null || !registrationHelper(call) || argument != 1) {
                         throw new IllegalArgumentException(
                                 "Shared or escaping client factory array: " + registration.owner());
                     }
@@ -484,30 +564,22 @@ public final class ClientBehaviourRelocation {
             for (MethodNode method : node.methods) {
                 if (Arrays.stream(method.instructions.toArray())
                         .noneMatch(
-                                i ->
-                                        i instanceof MethodInsnNode call
-                                                && call.owner.equals(REGISTRATIONS)
-                                                && call.name.equals("add"))) continue;
+                                i -> i instanceof MethodInsnNode call && registrationHelper(call)))
+                    continue;
                 MethodSources sources = new MethodSources(node.name, method);
                 for (AbstractInsnNode instruction : method.instructions) {
-                    if (!(instruction instanceof MethodInsnNode call)
-                            || !call.owner.equals(REGISTRATIONS)
-                            || !call.name.equals("add")) continue;
-                    AbstractInsnNode type = sources.origin(sources.argument(call, 0));
-                    if (type instanceof MethodInsnNode accessor
-                            && accessor.desc.equals("()Ljava/lang/Object;")) {
-                        type = sources.origin(sources.receiver(accessor));
-                    }
+                    if (!(instruction instanceof MethodInsnNode call) || !registrationHelper(call))
+                        continue;
+                    AbstractInsnNode type =
+                            ClientRegistrationTypes.origin(sources, sources.argument(call, 0));
                     if (!(type instanceof FieldInsnNode field)
                             || field.getOpcode() != Opcodes.GETSTATIC) continue;
                     var declaration = classes.findField(field.owner, field.name, field.desc);
                     if (declaration == null || declaration.signature == null) continue;
-                    var generic =
-                            java.util.regex.Pattern.compile("^L[^<]+<L([^;]+);>;$")
-                                    .matcher(declaration.signature);
-                    if (!generic.matches() || !classes.isSubclass(generic.group(1), SMART))
-                        continue;
-                    String blockEntity = generic.group(1);
+                    String blockEntity =
+                            registrationTypes.entity(
+                                    new FieldKey(field.owner, field.name, field.desc));
+                    if (blockEntity == null || !classes.isSubclass(blockEntity, SMART)) continue;
                     AbstractInsnNode array = sources.origin(sources.argument(call, 1));
                     if (!(array instanceof TypeInsnNode allocation)
                             || array.getOpcode() != Opcodes.ANEWARRAY) continue;

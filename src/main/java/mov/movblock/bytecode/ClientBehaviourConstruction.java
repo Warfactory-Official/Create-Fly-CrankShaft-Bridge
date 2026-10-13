@@ -2,6 +2,7 @@ package mov.movblock.bytecode;
 
 import org.objectweb.asm.Opcodes;
 import org.objectweb.asm.tree.AbstractInsnNode;
+import org.objectweb.asm.tree.AnnotationNode;
 import org.objectweb.asm.tree.ClassNode;
 import org.objectweb.asm.tree.FieldInsnNode;
 import org.objectweb.asm.tree.InvokeDynamicInsnNode;
@@ -14,7 +15,11 @@ import org.objectweb.asm.tree.TypeInsnNode;
 import org.objectweb.asm.tree.VarInsnNode;
 import org.objectweb.asm.tree.analysis.SourceValue;
 
+import java.util.ArrayList;
+import java.util.HashMap;
 import java.util.HashSet;
+import java.util.List;
+import java.util.Map;
 import java.util.Set;
 
 /** Rejects construction that reads external state, publishes itself, or has unproven dispatch. */
@@ -23,13 +28,14 @@ final class ClientBehaviourConstruction {
     private final ClassIndex classes;
     private final Set<String> proven = new HashSet<>();
     private final Set<String> visiting = new HashSet<>();
-    private final Set<String> mixinTargets = new HashSet<>();
+    private final Map<String, List<ClassNode>> mixins = new HashMap<>();
     private final Set<String> initializedClasses = new HashSet<>();
 
     ClientBehaviourConstruction(ClassIndex classes) {
         this.classes = classes;
         for (ClassNode node : classes.classes().values())
-            mixinTargets.addAll(MixinFieldGuard.targets(node));
+            for (String target : MixinFieldGuard.targets(node))
+                mixins.computeIfAbsent(target, _ -> new ArrayList<>()).add(node);
     }
 
     void verify(String owner, String descriptor) {
@@ -58,7 +64,10 @@ final class ClientBehaviourConstruction {
                     "Shared behaviour registry is not proven initialized before level attachment");
         verifyInitializers(owner);
         prove(owner, "<init>", descriptor, owner);
+        String key = "()Lcom/zurrtum/create/foundation/blockEntity/behaviour/BehaviourType;";
+        verifyUnmodified(classes.methodOwner(owner, "getType", key), "getType", key);
         for (String callback : new String[] {"unload", "destroy"}) {
+            verifyUnmodified(classes.methodOwner(owner, callback, "()V"), callback, "()V");
             MethodNode method = classes.findMethod(owner, callback, "()V");
             if (!empty(method))
                 throw new IllegalArgumentException(
@@ -76,6 +85,8 @@ final class ClientBehaviourConstruction {
                         "(Lcom/zurrtum/create/foundation/blockEntity/behaviour/BehaviourType;Lcom/zurrtum/create/api/behaviour/BlockEntityBehaviour;)V"
                     }
                 }) {
+            verifyUnmodified(
+                    classes.methodOwner(owner, callback[0], callback[1]), callback[0], callback[1]);
             if (!empty(classes.findMethod(owner, callback[0], callback[1]))) {
                 throw new IllegalArgumentException(
                         "Early client behaviour has a stateful pre-tick callback: "
@@ -89,9 +100,7 @@ final class ClientBehaviourConstruction {
     private void verifyInitializers(String owner) {
         for (String ancestor = owner; ancestor != null && !ancestor.equals("java/lang/Object"); ) {
             if (!initializedClasses.add(ancestor)) return;
-            if (mixinTargets.contains(ancestor))
-                throw new IllegalArgumentException(
-                        "Cannot relocate Mixin-modified client behaviour: " + ancestor);
+            verifyUnmodified(ancestor, "<clinit>", "()V");
             ClassNode node = classes.classes().get(ancestor);
             if (node == null)
                 throw new IllegalArgumentException(
@@ -100,6 +109,68 @@ final class ClientBehaviourConstruction {
                     ancestor.equals(BASE) ? null : classes.findMethod(ancestor, "<clinit>", "()V");
             if (initializer != null) prove(ancestor, "<clinit>", "()V", ancestor);
             ancestor = node.superName;
+        }
+    }
+
+    private void verifyUnmodified(String owner, String name, String descriptor) {
+        for (ClassNode mixin : mixins.getOrDefault(owner, List.of())) {
+            if (!mixin.fields.isEmpty() || !mixin.interfaces.isEmpty())
+                throw unsafe(owner + '.' + name, "Mixin adds state: " + mixin.name);
+            for (MethodNode method : mixin.methods) {
+                if (method.name.equals("<init>")) {
+                    var code = ClientBehaviourRelocation.executable(method);
+                    if (code.length == 3
+                            && code[0] instanceof VarInsnNode load
+                            && load.getOpcode() == Opcodes.ALOAD
+                            && load.var == 0
+                            && code[1] instanceof MethodInsnNode call
+                            && call.getOpcode() == Opcodes.INVOKESPECIAL
+                            && call.owner.equals("java/lang/Object")
+                            && call.name.equals("<init>")
+                            && call.desc.equals("()V")
+                            && code[2].getOpcode() == Opcodes.RETURN) continue;
+                    throw unsafe(owner + '.' + name, "Mixin constructor adds state: " + mixin.name);
+                }
+                List<AnnotationNode> annotations = new ArrayList<>();
+                if (method.visibleAnnotations != null)
+                    annotations.addAll(method.visibleAnnotations);
+                if (method.invisibleAnnotations != null)
+                    annotations.addAll(method.invisibleAnnotations);
+                if (annotations.isEmpty())
+                    throw unsafe(owner + '.' + name, "Unproven Mixin method: " + mixin.name);
+                for (AnnotationNode annotation : annotations) {
+                    if (!annotation.desc.startsWith("Lorg/spongepowered/asm/mixin/injection/")
+                            && !annotation.desc.startsWith("Lcom/llamalad7/mixinextras/injector/"))
+                        throw unsafe(
+                                owner + '.' + name,
+                                "Unproven Mixin annotation: " + annotation.desc);
+                    Object selectors = null;
+                    if (annotation.values != null)
+                        for (int i = 0; i < annotation.values.size(); i += 2)
+                            if (annotation.values.get(i).equals("method"))
+                                selectors = annotation.values.get(i + 1);
+                    if (!(selectors instanceof List<?> methods) || methods.isEmpty())
+                        throw unsafe(owner + '.' + name, "Unproven Mixin selector: " + mixin.name);
+                    for (Object selector : methods) {
+                        if (!(selector instanceof String value))
+                            throw unsafe(
+                                    owner + '.' + name, "Unproven Mixin selector: " + mixin.name);
+                        int arguments = value.indexOf('(');
+                        String selectedName = arguments < 0 ? value : value.substring(0, arguments);
+                        if (!selectedName.matches("[\\w$<>]+")
+                                || value.indexOf('*') >= 0
+                                || value.indexOf('?') >= 0
+                                || value.indexOf('{') >= 0
+                                || value.indexOf('}') >= 0)
+                            throw unsafe(owner + '.' + name, "Unproven Mixin selector: " + value);
+                        if (selectedName.equals(name)
+                                && (arguments < 0 || value.substring(arguments).equals(descriptor)))
+                            throw unsafe(
+                                    owner + '.' + name,
+                                    "Mixin modifies relocated method: " + mixin.name);
+                    }
+                }
+            }
         }
     }
 
@@ -118,6 +189,7 @@ final class ClientBehaviourConstruction {
             throw new IllegalArgumentException("Recursive client behaviour construction: " + id);
         try {
             String declaring = classes.methodOwner(owner, name, descriptor);
+            verifyUnmodified(declaring, name, descriptor);
             MethodNode method =
                     declaring == null ? null : classes.findMethod(declaring, name, descriptor);
             if (method == null
