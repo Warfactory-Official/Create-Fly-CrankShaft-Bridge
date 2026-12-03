@@ -160,4 +160,6 @@ pwsh scripts/Run-ClientTest.ps1 -CreateJar $HOME/mods/create-fly.jar -FabricApiJ
 
 ## License
 
-All Rights Reserved. See [LICENSE](LICENSE).
+Copyright (C) 2026 movblock <admin@movblock.mov>
+
+Licensed under the GNU General Public License, version 3 or (at your option) any later version. See [LICENSE](LICENSE).

@@ -1,6 +1,6 @@
 modLoader = "javafml"
 loaderVersion = "[0,)"
-license = "All Rights Reserved"
+license = "GPL-3.0-or-later"
 
 [[mixins]]
 config = "create_bridge_neoforge_client_test.mixins.json"

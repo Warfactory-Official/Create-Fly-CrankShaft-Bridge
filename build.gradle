@@ -147,6 +147,7 @@ dependencies {
 
 tasks.named('jar', Jar) {
     from sourceSets.common.output, sourceSets.runtime.output
+    from('LICENSE') { rename { "${it}_${project.name}" } }
     manifest.attributes(
             'FMLModType': 'LIBRARY',
             'Automatic-Module-Name': 'mov.movblock.bridge',
@@ -163,7 +164,10 @@ tasks.register('neoforgeClientTestBootstrapJar', Jar) {
     from(sourceSets.neoforgeClientTest.output) { include 'mov/movblock/clienttest/boot/**' }
 }
 
-tasks.named('sourcesJar', Jar) { from sourceSets.common.allSource, sourceSets.runtime.allSource }
+tasks.named('sourcesJar', Jar) {
+    from sourceSets.common.allSource, sourceSets.runtime.allSource
+    from('LICENSE') { rename { "${it}_${project.name}" } }
+}
 
 tasks.register('commonJar', Jar) {
     archiveClassifier = 'common'
