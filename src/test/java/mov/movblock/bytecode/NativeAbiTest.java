@@ -26,6 +26,7 @@ import org.objectweb.asm.tree.VarInsnNode;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
+import java.util.Set;
 import java.util.function.LongConsumer;
 
 class NativeAbiTest {
@@ -108,7 +109,7 @@ class NativeAbiTest {
                 new NamespaceRemapper(
                         Map.of(WriterAnalyzer.WRITER, "java/util/function/LongConsumer"));
         Class<?> type =
-                loader(new InstanceMigrationCompiler().compile(index, layout, names))
+                loader(BatchMigrationCompiler.compile(index, layout, names))
                         .loadClass("fixture.CompositeFixture");
         long first = MemoryUtil.nmemAllocChecked(128);
         long second = MemoryUtil.nmemAllocChecked(128);
@@ -200,7 +201,8 @@ class NativeAbiTest {
                 assertThrows(
                         IllegalArgumentException.class,
                         () ->
-                                new ObjectMutationRewriter(index, plans.getFirst().fields())
+                                new ObjectMutationRewriter(
+                                                index, plans.getFirst().fields(), Set.of())
                                         .rewrite(source));
         assertTrue(failure.getMessage().contains("alias escapes"), failure.getMessage());
     }

@@ -2,13 +2,15 @@ param (
     [Parameter(Mandatory)][string]$CreateJar,
     [Parameter(Mandatory)][string]$CrankshaftJar,
     [Parameter(Mandatory)][string]$OriginalCreateJar,
-    [Parameter(Mandatory)][string[]]$AddonJars,
+    [Parameter(Mandatory)][AllowEmptyCollection()][string[]]$AddonJars,
     [Parameter(Mandatory)][string]$VersionJson,
     [Parameter(Mandatory)][string]$LibraryDirectory,
     [Parameter(Mandatory)][string]$AssetDirectory,
     [string]$AssetIndex,
+    [string]$MinecraftVersion = '26.2',
     [string]$JavaHome = $env:JAVA_HOME,
     [ValidateSet('opengl', 'vulkan')][string]$GraphicsBackend = 'opengl',
+    [switch]$BaseOnly,
     [int]$TimeoutSeconds = 300
 )
 
@@ -107,7 +109,7 @@ try {
 
 Push-Location $projectDirectory
 try {
-    & ./gradlew.bat jar neoforgeClientTestJar neoforgeClientTestBootstrapJar "-PneoClientClasspathFile=$classpathFile" "-PneoCrankshaftJar=$CrankshaftJar" "-PadaptedEngineJar=$engineJar" --console=plain
+    & ./gradlew.bat jar neoforgeClientTestJar neoforgeClientTestBootstrapJar "-PneoClientClasspathFile=$classpathFile" "-PneoCrankshaftJar=$CrankshaftJar" "-PadaptedEngineJar=$engineJar" "-PclientMinecraftVersion=$MinecraftVersion" --console=plain
     if ($LASTEXITCODE -ne 0) { throw 'Bridge/client-test build failed' }
 } finally { Pop-Location }
 $bridgeVersion = ((Get-Content (Join-Path $projectDirectory 'gradle.properties') | Where-Object { $_ -match '^bridge_version=' }) -split '=', 2)[1]
@@ -115,7 +117,7 @@ $bridgeJar = Join-Path $projectDirectory "build/libs/create-fly-crankshaft-bridg
 $smokeJar = Join-Path $projectDirectory "build/libs/create-fly-crankshaft-bridge-$bridgeVersion-neoforge-client-test.jar"
 $bootstrapJar = Join-Path $projectDirectory "build/libs/create-fly-crankshaft-bridge-$bridgeVersion-neoforge-client-test-bootstrap.jar"
 Copy-Item -LiteralPath @($CreateJar, $CrankshaftJar, $bridgeJar, $smokeJar) -Destination $modsDirectory
-Copy-Item -LiteralPath $AddonJars -Destination $modsDirectory
+if ($AddonJars.Count) { Copy-Item -LiteralPath $AddonJars -Destination $modsDirectory }
 Copy-Item -LiteralPath $OriginalCreateJar -Destination (Join-Path $gameDirectory 'create_original')
 $backend = if ($GraphicsBackend -eq 'vulkan') { 'flywheel:vk_indirect' } else { 'flywheel:indirect' }
 @(('backend = "' + $backend + '"'), '[flw_backends]', 'terrain = "OFF"') |
@@ -129,10 +131,13 @@ $backend = if ($GraphicsBackend -eq 'vulkan') { 'flywheel:vk_indirect' } else { 
 $argumentsFile = Join-Path $testDirectory 'launch.args'
 $values.classpath += ';' + $bootstrapJar
 $arguments = @('-Xmx6g', '-Xms1g', '-Djava.awt.headless=true', "-Dbridge.clientTest.backend=$backend") + @(Expand-Arguments $metadata.arguments.jvm) + @('mov.movblock.clienttest.boot.HeadlessClient') + $gameArguments + @('--width', '854', '--height', '480', '--graphicsBackend', $GraphicsBackend)
+if ($BaseOnly) { $arguments = @('-Dbridge.clientTest.baseOnly=true') + $arguments }
 $arguments | ForEach-Object { $_.Replace('\', '/') | ConvertTo-Json -Compress } |
     Set-Content -LiteralPath $argumentsFile -Encoding utf8NoBOM
 $manifest = @{
     graphicsBackend = $GraphicsBackend
+    baseOnly = [bool]$BaseOnly
+    minecraft = $MinecraftVersion
     neoforge = $neoVersion
     versionJson = (Resolve-Path -LiteralPath $VersionJson).Path
     inputs = @(@($CreateJar, $CrankshaftJar, $OriginalCreateJar, $bridgeJar, $smokeJar, $bootstrapJar) + $AddonJars | ForEach-Object {

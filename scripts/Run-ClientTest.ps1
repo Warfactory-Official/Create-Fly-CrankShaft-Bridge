@@ -6,6 +6,10 @@ param (
     [Parameter(Mandatory)]
     [string]$AssetDirectory,
     [string]$AssetIndex = '26.2-32',
+    [string]$MinecraftVersion = '26.2',
+    [string]$GameTestApiVersion = '6.0.2+0f4f1dca9e',
+    [string]$LwjglVersion = '3.4.1',
+    [string]$LoaderVersion = '0.19.5',
     [string]$LauncherDirectory = (Join-Path $env:APPDATA 'PrismLauncher'),
     [string]$JavaHome = $env:JAVA_HOME,
     [ValidateSet('opengl', 'vulkan')]
@@ -19,6 +23,7 @@ param (
     [string]$NtmNativesJar,
     [string]$CrankshaftJar,
     [string]$BridgeJar,
+    [string]$OfflineDirectory,
     [ValidatePattern('^[a-zA-Z0-9-]+$')]
     [string]$RunLabel,
     [string[]]$AddonJars,
@@ -52,6 +57,9 @@ if ($CrankshaftBackend.EndsWith('mesh_shader')) {
     }
     $testSubdirectory = if ($GraphicsBackend -eq 'vulkan') { 'build/client-test-vk-mesh' } else { 'build/client-test-gl-mesh' }
 }
+if ($MinecraftVersion -ne '26.2') {
+    $testSubdirectory += '-' + $MinecraftVersion
+}
 if ($NtmJar) {
     $testSubdirectory += '-ntm'
 }
@@ -84,13 +92,17 @@ Get-ChildItem -LiteralPath $modsDirectory -Force -File -Filter '*.jar' | ForEach
 }
 
 $libraries = [Collections.Generic.List[string]]::new()
+$metadataJvmArguments = [Collections.Generic.List[string]]::new()
 $metadataPaths = @(
-    'net.minecraft/26.2.json'
-    'org.lwjgl3/3.4.1.json'
-    'net.fabricmc.fabric-loader/0.19.5.json'
+    ('net.minecraft/' + $MinecraftVersion + '.json')
+    ('org.lwjgl3/' + $LwjglVersion + '.json')
+    ('net.fabricmc.fabric-loader/' + $LoaderVersion + '.json')
 )
 foreach ($metadataPath in $metadataPaths) {
     $metadata = Get-Content (Join-Path $LauncherDirectory ('meta/' + $metadataPath)) -Raw | ConvertFrom-Json
+    foreach ($argument in $metadata.'+jvmArgs') {
+        $metadataJvmArguments.Add($argument)
+    }
     foreach ($library in $metadata.libraries) {
         $allowed = !$library.rules
         foreach ($rule in $library.rules) {
@@ -122,9 +134,9 @@ foreach ($metadataPath in $metadataPaths) {
         $libraries.Add($path)
     }
 }
-$gameJar = Join-Path $LauncherDirectory 'libraries/com/mojang/minecraft/26.2/minecraft-26.2-client.jar'
+$gameJar = Join-Path $LauncherDirectory ('libraries/com/mojang/minecraft/' + $MinecraftVersion + '/minecraft-' + $MinecraftVersion + '-client.jar')
 if (!(Test-Path -LiteralPath $gameJar)) {
-    throw "Minecraft 26.2 is not installed: $gameJar"
+    throw "Minecraft $MinecraftVersion is not installed: $gameJar"
 }
 $libraries.Add($gameJar)
 $target = if ($CrankshaftJar) { $CrankshaftJar } else { Join-Path $corpusDirectory $corpus.target.filename }
@@ -134,7 +146,7 @@ $buildTasks = @('jar', 'clientTestJar', 'stageClientTestDependencies')
 if ($DumpRuntimeBytecode) {
     $buildTasks += 'runtimeDumpAgentJar'
 }
-& (Join-Path $projectDirectory 'gradlew.bat') -p $projectDirectory @buildTasks ('-PclientTestClasspathFile=' + $compileClasspathFile)
+& (Join-Path $projectDirectory 'gradlew.bat') -p $projectDirectory @buildTasks ('-PclientTestClasspathFile=' + $compileClasspathFile) ('-PclientGameTestApiVersion=' + $GameTestApiVersion) ('-PclientMinecraftVersion=' + $MinecraftVersion)
 if ($LASTEXITCODE -ne 0) {
     throw 'Client test mod build failed'
 }
@@ -147,7 +159,11 @@ $sceneAddons = if ($PSBoundParameters.ContainsKey('AddonJars')) {
 } else {
     @($corpus.addons | ForEach-Object { Join-Path $corpusDirectory $_.filename })
 }
-$modJars = @($CreateJar, $FabricApiJar, $target, $productionJar, $testJar) + $sceneAddons
+$modJars = if ($OfflineDirectory) {
+    @($FabricApiJar, $target, $testJar) + @(Get-ChildItem -LiteralPath $OfflineDirectory -File -Filter '*.jar' | ForEach-Object { $_.FullName })
+} else {
+    @($CreateJar, $FabricApiJar, $target, $productionJar, $testJar) + $sceneAddons
+}
 $modJars += @($SodiumJar, $NtmJar, $NtmNativesJar) | Where-Object { $_ }
 $modJars += $ExtraModJars
 foreach ($path in $modJars) {
@@ -157,7 +173,7 @@ Get-ChildItem (Join-Path $projectDirectory 'build/client-test/test-mod-dependenc
     Copy-Item -LiteralPath $_.FullName -Destination $modsDirectory -Force
 }
 
-$arguments = @(
+$arguments = $metadataJvmArguments.ToArray() + @(
     '-Xmx8G', '--enable-native-access=ALL-UNNAMED',
     '-Dfabric.noGui=true', '-Djava.awt.headless=true',
     '-Dfabric.client.gametest', '-Dfabric.client.gametest.modid=create_bridge_client_test',
@@ -168,7 +184,7 @@ $arguments = @(
     '-cp', ($libraries -join [IO.Path]::PathSeparator),
     'net.fabricmc.loader.impl.launch.knot.KnotClient',
     '--username', 'BridgeTest', '--uuid', '00000000000000000000000000000001', '--accessToken', '0',
-    '--version', '26.2', '--versionType', 'release', '--gameDir', $gameDirectory,
+    '--version', $MinecraftVersion, '--versionType', 'release', '--gameDir', $gameDirectory,
     '--graphicsBackend', $GraphicsBackend.ToUpperInvariant(),
     '--assetsDir', $AssetDirectory, '--assetIndex', $AssetIndex,
     '--width', '960', '--height', '540'

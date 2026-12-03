@@ -1,0 +1,10 @@
+{
+  "required": true,
+  "minVersion": "0.8",
+  "compatibilityLevel": "JAVA_25",
+  "package": "mov.movblock.compat.flywheel.impl.mixin",
+  "client": [
+    "ModelPartAccessor",
+    "PoseStackMixin"
+  ]
+}

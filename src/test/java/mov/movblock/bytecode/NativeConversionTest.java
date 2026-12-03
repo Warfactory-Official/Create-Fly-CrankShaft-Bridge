@@ -159,7 +159,9 @@ class NativeConversionTest {
                                 new Handle(Opcodes.H_GETFIELD, fixture.name, "speed", "F", false)));
         assertThrows(
                 IllegalArgumentException.class,
-                () -> new NativeFieldRewriter(index, plan.fields()).rewrite(fixture));
+                () ->
+                        new NativeFieldRewriter(index, plan.fields(), plan.fields())
+                                .rewrite(fixture));
     }
 
     @Test

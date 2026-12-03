@@ -130,14 +130,11 @@ class TransformSpecializerTest {
         var writers = new WriterAnalyzer(classes).discover();
         var layout = new NormalizedLayouts(List.of(), writers, NativeStoragePlan.compile(writers));
         return NativeAbiTest.loader(
-                new InstanceMigrationCompiler()
-                        .compile(
-                                classes,
-                                layout,
-                                new NamespaceRemapper(
-                                        Map.of(
-                                                WriterAnalyzer.WRITER,
-                                                "java/util/function/LongConsumer"))));
+                BatchMigrationCompiler.compile(
+                        classes,
+                        layout,
+                        new NamespaceRemapper(
+                                Map.of(WriterAnalyzer.WRITER, "java/util/function/LongConsumer"))));
     }
 
     private static void coordinates(long pointer, float x, float y, float z) {

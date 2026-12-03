@@ -57,9 +57,11 @@ class TargetInputsTest {
                                         "module.jar",
                                         middle)));
         ClassIndex classes = new ClassIndex();
-        TargetInputs.read(classes, root);
+        try (var input = new JarInput(root)) {
+            TargetInputs.read(classes, input);
+        }
         assertEquals(1, classes.classes().size());
-        assertEquals(true, classes.hasField(owner, "FLAG", "I"));
+        assertEquals(true, classes.findField(owner, "FLAG", "I") != null);
         ClassNode consumer = new ClassNode();
         consumer.version = Opcodes.V25;
         consumer.access = Opcodes.ACC_PUBLIC;

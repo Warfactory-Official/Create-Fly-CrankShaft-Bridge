@@ -21,8 +21,8 @@ class EngineTakeoverTest {
     @EnabledIfSystemProperty(named = "bridge.createJar", matches = ".+")
     void removesEngineOwnershipAndPreservesMixedCreateHooks() throws Exception {
         ClassIndex original = new ClassIndex();
-        original.read(Path.of(System.getProperty("bridge.createJar")));
-        ClassIndex prepared = new MigrationPreparation().prepare(original);
+        ClassInputs.read(original, Path.of(System.getProperty("bridge.createJar")));
+        ClassIndex prepared = new MigrationPreparation(false).prepare(original);
         assertFalse(prepared.classes().containsKey(NamespaceRemapper.EMBEDDED + "impl/Flywheel"));
         assertFalse(prepared.classes().containsKey(EngineTakeover.VANILLIN + "Vanillin"));
         assertFalse(prepared.classes().containsKey(EngineTakeover.MIXINS + "BlockEntityMixin"));
@@ -104,7 +104,7 @@ class EngineTakeoverTest {
     @EnabledIfSystemProperty(named = "bridge.createJar", matches = ".+")
     void refusesShutdownHooksWithAdditionalSideEffects() throws Exception {
         ClassIndex original = new ClassIndex();
-        original.read(Path.of(System.getProperty("bridge.createJar")));
+        ClassInputs.read(original, Path.of(System.getProperty("bridge.createJar")));
         ClassNode minecraft = original.classes().get(EngineTakeover.MIXINS + "MinecraftMixin");
         minecraft.methods.removeIf(method -> method.name.equals("onStopping"));
         var hook =

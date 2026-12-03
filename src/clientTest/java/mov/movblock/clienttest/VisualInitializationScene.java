@@ -19,6 +19,7 @@ import net.minecraft.resources.Identifier;
 import net.minecraft.world.level.block.entity.BlockEntity;
 import net.minecraft.world.level.block.entity.BlockEntityType;
 
+import java.util.Collection;
 import java.util.function.Consumer;
 
 /**
@@ -175,8 +176,7 @@ final class VisualInitializationScene {
                     throw new AssertionError("First tick replaced early client behaviour");
                 }
                 var behaviours =
-                        (java.util.Collection<?>)
-                                smart.getMethod("getAllBehaviours").invoke(blockEntity);
+                        (Collection<?>) smart.getMethod("getAllBehaviours").invoke(blockEntity);
                 Object[] order = behaviours.toArray();
                 if (order[order.length - 1] != early)
                     throw new AssertionError("First tick changed client behaviour callback order");

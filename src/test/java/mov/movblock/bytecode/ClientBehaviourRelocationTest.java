@@ -10,19 +10,24 @@ import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.ValueSource;
 import org.objectweb.asm.ClassWriter;
 import org.objectweb.asm.Opcodes;
+import org.objectweb.asm.Type;
 import org.objectweb.asm.commons.ClassRemapper;
 import org.objectweb.asm.commons.SimpleRemapper;
 import org.objectweb.asm.tree.ClassNode;
 import org.objectweb.asm.tree.FieldInsnNode;
 import org.objectweb.asm.tree.InsnList;
 import org.objectweb.asm.tree.InsnNode;
+import org.objectweb.asm.tree.InvokeDynamicInsnNode;
 import org.objectweb.asm.tree.JumpInsnNode;
 import org.objectweb.asm.tree.LabelNode;
 import org.objectweb.asm.tree.MethodInsnNode;
 import org.objectweb.asm.tree.MethodNode;
+import org.objectweb.asm.tree.TypeInsnNode;
 import org.objectweb.asm.tree.VarInsnNode;
 
 import java.nio.file.Path;
+import java.util.Arrays;
+import java.util.HashMap;
 import java.util.Map;
 
 @EnabledIfSystemProperty(named = "bridge.createJar", matches = ".+")
@@ -86,7 +91,7 @@ class ClientBehaviourRelocationTest {
                 null);
         var annotation = mixin.visitAnnotation("Lorg/spongepowered/asm/mixin/Mixin;", false);
         var targets = annotation.visitArray("value");
-        targets.visit(null, org.objectweb.asm.Type.getObjectType(target));
+        targets.visit(null, Type.getObjectType(target));
         targets.visitEnd();
         annotation.visitEnd();
         var method =
@@ -138,23 +143,18 @@ class ClientBehaviourRelocationTest {
                         "Lnet/minecraft/world/level/block/entity/BlockEntityType;"));
         register.instructions.add(new InsnNode(Opcodes.ICONST_1));
         register.instructions.add(
-                new org.objectweb.asm.tree.TypeInsnNode(
-                        Opcodes.ANEWARRAY, "java/util/function/Function"));
+                new TypeInsnNode(Opcodes.ANEWARRAY, "java/util/function/Function"));
         register.instructions.add(new InsnNode(Opcodes.DUP));
         register.instructions.add(new InsnNode(Opcodes.ICONST_0));
         var factory =
-                java.util.Arrays.stream(
+                Arrays.stream(
                                 classes.findMethod(registryName, "register", "()V")
                                         .instructions
                                         .toArray())
-                        .filter(
-                                instruction ->
-                                        instruction
-                                                instanceof
-                                                org.objectweb.asm.tree.InvokeDynamicInsnNode)
+                        .filter(instruction -> instruction instanceof InvokeDynamicInsnNode)
                         .findFirst()
                         .orElseThrow();
-        register.instructions.add(factory.clone(new java.util.HashMap<>()));
+        register.instructions.add(factory.clone(new HashMap<>()));
         register.instructions.add(new InsnNode(Opcodes.AASTORE));
         register.instructions.add(
                 new MethodInsnNode(
@@ -172,7 +172,7 @@ class ClientBehaviourRelocationTest {
                             .findFirst()
                             .orElseThrow();
             assertTrue(
-                    java.util.Arrays.stream(retained.instructions.toArray())
+                    Arrays.stream(retained.instructions.toArray())
                             .anyMatch(
                                     instruction ->
                                             instruction instanceof FieldInsnNode field
@@ -188,11 +188,11 @@ class ClientBehaviourRelocationTest {
                 classes.classes().get("com/zurrtum/create/client/AllBlockEntityBehaviours");
         ClassWriter before = new ClassWriter(0);
         registry.accept(before);
-        new MigrationPreparation().prepare(classes);
+        new MigrationPreparation(false).prepare(classes);
         ClassWriter after = new ClassWriter(0);
         registry.accept(after);
         assertArrayEquals(before.toByteArray(), after.toByteArray());
-        new MigrationPreparation().prepare(classes);
+        new MigrationPreparation(false).prepare(classes);
     }
 
     @Test
@@ -329,7 +329,7 @@ class ClientBehaviourRelocationTest {
 
     private static ClassIndex original() throws Exception {
         ClassIndex classes = new ClassIndex();
-        classes.read(Path.of(System.getProperty("bridge.createJar")));
+        ClassInputs.read(classes, Path.of(System.getProperty("bridge.createJar")));
         return classes;
     }
 }

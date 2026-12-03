@@ -1,6 +1,10 @@
 pluginManagement {
     repositories {
         maven {
+            url = 'https://repo.warfactory.co/snapshots'
+            content { includeGroupByRegex 'mov\\.movblock\\.tenon.*' }
+        }
+        maven {
             url = 'https://maven.fabricmc.net/'
         }
         gradlePluginPortal()

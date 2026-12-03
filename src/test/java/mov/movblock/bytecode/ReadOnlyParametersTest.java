@@ -9,12 +9,16 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import dev.engine_room.flywheel.api.instance.InstanceHandle;
 import fixture.NativeHandle;
+import mov.movblock.runtime.BorrowedArguments;
 import org.joml.Matrix4f;
+import org.joml.Matrix4fc;
 import org.joml.Vector3f;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.ValueSource;
 import org.lwjgl.system.MemoryUtil;
+import org.objectweb.asm.ClassReader;
+import org.objectweb.asm.ClassWriter;
 import org.objectweb.asm.Opcodes;
 import org.objectweb.asm.tree.ClassNode;
 import org.objectweb.asm.tree.FieldInsnNode;
@@ -65,7 +69,7 @@ class ReadOnlyParametersTest {
             handle.move(pointer);
             ((LongConsumer) type.getMethod("writer").invoke(null)).accept(pointer);
             Matrix4f pose = new Matrix4f().translation(2, 3, 4);
-            type.getMethod("setTransform", org.joml.Matrix4fc.class).invoke(instance, pose);
+            type.getMethod("setTransform", Matrix4fc.class).invoke(instance, pose);
             byte[] before = new byte[128];
             MemoryUtil.memByteBuffer(pointer, 128).get(before);
             int queries = handle.pointerQueries();
@@ -113,7 +117,7 @@ class ReadOnlyParametersTest {
         ClassLoader loader = NativeAbiTest.loader(output);
         ReadOnlyParameters proof = new ReadOnlyParameters(classes);
         int[] checks = {0};
-        mov.movblock.runtime.BorrowedArguments.installVerifier(
+        BorrowedArguments.installVerifier(
                 (actual, declared, operation) -> {
                     if (actual.getClassLoader() != loader) return false;
                     checks[0]++;
@@ -182,7 +186,11 @@ class ReadOnlyParametersTest {
         try (var stream = getClass().getResourceAsStream('/' + original + ".class")) {
             byte[] bytes = stream.readAllBytes();
             output.put(original, bytes);
-            shadow = new NamespaceRemapper(Map.of(original, safeName)).remap(bytes);
+            var node = new ClassNode();
+            new ClassReader(bytes).accept(node, 0);
+            var writer = new ClassWriter(0);
+            new NamespaceRemapper(Map.of(original, safeName)).remap(node).accept(writer);
+            shadow = writer.toByteArray();
         }
         ClassLoader loader = NativeAbiTest.loader(output);
         Class<?> type = loader.loadClass("fixture.CompositeFixture");
@@ -407,12 +415,11 @@ class ReadOnlyParametersTest {
     private static Map<String, byte[]> compile(ClassIndex classes) {
         var writers = new WriterAnalyzer(classes).discover();
         var layouts = new NormalizedLayouts(List.of(), writers, NativeStoragePlan.compile(writers));
-        return new InstanceMigrationCompiler()
-                .compile(
-                        classes,
-                        layouts,
-                        new NamespaceRemapper(
-                                Map.of(WriterAnalyzer.WRITER, "java/util/function/LongConsumer")));
+        return BatchMigrationCompiler.compile(
+                classes,
+                layouts,
+                new NamespaceRemapper(
+                        Map.of(WriterAnalyzer.WRITER, "java/util/function/LongConsumer")));
     }
 
     private static void addBorrow(

@@ -3,6 +3,7 @@ package mov.movblock.neoforge;
 import static org.junit.jupiter.api.Assertions.assertArrayEquals;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 
+import com.electronwill.nightconfig.core.Config;
 import net.neoforged.fml.jarcontents.JarContents;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
@@ -12,6 +13,7 @@ import org.objectweb.asm.Opcodes;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.util.List;
 import java.util.Map;
 import java.util.zip.ZipEntry;
 import java.util.zip.ZipOutputStream;
@@ -57,10 +59,8 @@ class NativeNamespaceTest {
                 NeoForgeInput input =
                         new NeoForgeInput(contents, NeoForgeInput.parse(contents), false)) {
             assertArrayEquals(original, input.read("fixture/NativeIntegration.class"));
-            com.electronwill.nightconfig.core.Config dependencies =
-                    input.config.get("dependencies");
-            java.util.List<com.electronwill.nightconfig.core.Config> conflicts =
-                    dependencies.get("fixture");
+            Config dependencies = input.config.get("dependencies");
+            List<Config> conflicts = dependencies.get("fixture");
             assertEquals("flywheel", conflicts.getFirst().get("modId"));
         }
     }

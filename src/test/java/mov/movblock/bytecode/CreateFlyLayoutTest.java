@@ -13,6 +13,7 @@ import org.objectweb.asm.tree.MethodInsnNode;
 import java.nio.file.Path;
 import java.util.Arrays;
 import java.util.Map;
+import java.util.Set;
 import java.util.stream.Collectors;
 import java.util.zip.ZipFile;
 
@@ -53,7 +54,7 @@ class CreateFlyLayoutTest {
     @EnabledIfSystemProperty(named = "bridge.createJar", matches = ".+")
     void rewritesEveryOriginalRegistryAndPreservesNamesAndRepresentations() throws Exception {
         ClassIndex classes = new ClassIndex();
-        classes.read(Path.of(System.getProperty("bridge.createJar")));
+        ClassInputs.read(classes, Path.of(System.getProperty("bridge.createJar")));
         var writers = new WriterAnalyzer(classes).discover();
         assertEquals(10, writers.size());
         assertTrue(writers.stream().allMatch(WriterPlan::convertible));
@@ -120,7 +121,7 @@ class CreateFlyLayoutTest {
         var patched = new InstanceTreeMutationPatch().rewrite(tree, normalized.storage().fields());
         var seeds = new SeedCompiler(new ConstructorSeeds(classes, normalized.writers()));
         var converted =
-                new ObjectMutationRewriter(classes, normalized.storage().fields())
+                new ObjectMutationRewriter(classes, normalized.storage().fields(), Set.of())
                         .rewrite(seeds.rewrite(patched, normalized.writers()));
         var animation =
                 converted.methods.stream()

@@ -1,0 +1,13 @@
+{
+  "required": true,
+  "package": "mov.movblock.runtime.resource.mixin",
+  "compatibilityLevel": "JAVA_25",
+  "client": [
+    "ResourceManagerPacksMixin",
+    "PackMetadataMixin",
+    "FabricPackMetadataMixin"
+  ],
+  "injectors": {
+    "defaultRequire": 1
+  }
+}

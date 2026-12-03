@@ -27,6 +27,7 @@ import java.util.Arrays;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.Set;
 import java.util.function.LongConsumer;
 
 class FieldReceiverChecksTest {
@@ -178,15 +179,15 @@ class FieldReceiverChecksTest {
     @EnabledIfSystemProperty(named = "bridge.createJar", matches = ".+")
     void removesPerFrameChecksFromTheOriginalFoldingDoor() throws Exception {
         ClassIndex original = new ClassIndex();
-        original.read(Path.of(System.getProperty("bridge.createJar")));
-        ClassIndex classes = new MigrationPreparation().prepare(original);
+        ClassInputs.read(original, Path.of(System.getProperty("bridge.createJar")));
+        ClassIndex classes = new MigrationPreparation(false).prepare(original);
         var writers = new WriterAnalyzer(classes).discover();
         var layouts =
                 NormalizedLayouts.compile(classes, new LayoutAnalyzer().discover(classes, writers));
         String door =
                 "com/zurrtum/create/client/content/decoration/slidingDoor/SlidingDoorVisual$FoldingVisual";
         ClassNode rewritten =
-                new ObjectMutationRewriter(classes, layouts.storage().fields())
+                new ObjectMutationRewriter(classes, layouts.storage().fields(), Set.of())
                         .rewrite(classes.classes().get(door));
         assertEquals(1, checks(method(rewritten, "<init>"), "requireStoredReceiver"));
         assertEquals(0, checks(method(rewritten, "transformModels"), "requireReceiver"));
@@ -207,14 +208,11 @@ class FieldReceiverChecksTest {
         var writers = new WriterAnalyzer(classes).discover();
         var layouts = new NormalizedLayouts(List.of(), writers, NativeStoragePlan.compile(writers));
         return new HashMap<>(
-                new InstanceMigrationCompiler()
-                        .compile(
-                                classes,
-                                layouts,
-                                new NamespaceRemapper(
-                                        Map.of(
-                                                WriterAnalyzer.WRITER,
-                                                "java/util/function/LongConsumer"))));
+                BatchMigrationCompiler.compile(
+                        classes,
+                        layouts,
+                        new NamespaceRemapper(
+                                Map.of(WriterAnalyzer.WRITER, "java/util/function/LongConsumer"))));
     }
 
     private static MethodNode method(ClassNode node, String name) {

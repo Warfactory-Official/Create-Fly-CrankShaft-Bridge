@@ -9,7 +9,8 @@
     "fabric-client-gametest": ["mov.movblock.clienttest.BridgeClientTest"]
   },
   "depends": {
-    "create_crankshaft_bridge": "*",
+    "create": "*",
+    "crankshaft": "*",
     "fabric-client-gametest-api-v1": "*"
   }
 }

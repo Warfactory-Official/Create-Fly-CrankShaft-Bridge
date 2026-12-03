@@ -15,7 +15,10 @@ import org.objectweb.asm.tree.InsnNode;
 import org.objectweb.asm.tree.LdcInsnNode;
 import org.objectweb.asm.tree.MethodInsnNode;
 import org.objectweb.asm.tree.MethodNode;
+import org.objectweb.asm.tree.TypeInsnNode;
 import org.objectweb.asm.tree.VarInsnNode;
+
+import java.util.Set;
 
 class ClientRegistrationTypesTest {
     private static final String OWNER = "fixture/Registrations";
@@ -89,7 +92,7 @@ class ClientRegistrationTypesTest {
                 () -> fields(new ClientRegistrationTypes(fixture.classes()), fixture));
     }
 
-    private static java.util.Set<FieldKey> fields(ClientRegistrationTypes proof, Fixture fixture) {
+    private static Set<FieldKey> fields(ClientRegistrationTypes proof, Fixture fixture) {
         MethodSources sources = new MethodSources(OWNER, fixture.helper());
         return proof.fields(
                 OWNER, fixture.helper(), sources, sources.argument(fixture.registration(), 0));
@@ -144,7 +147,7 @@ class ClientRegistrationTypesTest {
                         false));
         if (!typed)
             caller.instructions.add(
-                    new org.objectweb.asm.tree.TypeInsnNode(
+                    new TypeInsnNode(
                             Opcodes.CHECKCAST,
                             "net/minecraft/world/level/block/entity/BlockEntityType"));
         caller.instructions.add(new InsnNode(Opcodes.ACONST_NULL));

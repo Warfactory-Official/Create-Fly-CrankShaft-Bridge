@@ -21,13 +21,15 @@ import java.util.zip.ZipFile;
 import java.util.zip.ZipOutputStream;
 
 class ResourceMigrationTest {
+    private static final String SHADERS = "assets/flywheel/flywheel/";
     private final String source = NamespaceRemapper.EMBEDDED + "lib/model/baked/PartialModel";
     private final String target = NamespaceRemapper.ADAPTERS + "lib/model/baked/PartialModel";
-    private final ResourceMigration migration =
-            new ResourceMigration(
+    private final JarResources migration =
+            new JarResources(
                     new NamespaceRemapper(Map.of(source, target)),
-                    Set.of(ResourceMigration.SHADERS + "instance/transformed.vert"),
-                    Map.of("create.client.mixins.json", ResourceMigration.Kind.MIXIN));
+                    Set.of(SHADERS + "instance/transformed.vert"),
+                    Map.of("create.client.mixins.json", ResourceMigration.Kind.MIXIN),
+                    Map.of());
 
     @Test
     void discoversMixinRefmapAndTweakerResourcesFromDeclarations(@TempDir Path directory)
@@ -49,8 +51,8 @@ class ResourceMigrationTest {
                         "unrelated.mixins.json",
                         config);
         try (ZipFile jar = jar(directory, entries)) {
-            ResourceMigration declared =
-                    ResourceMigration.forJar(
+            JarResources declared =
+                    JarResources.forJar(
                             new NamespaceRemapper(Map.of(source, target)), Set.of(), jar);
             for (String path : List.of("renderer.json", "client.cfg")) {
                 Map<?, ?> rewritten =
@@ -81,9 +83,7 @@ class ResourceMigrationTest {
             try (ZipFile jar = jar(directory, entries)) {
                 assertThrows(
                         IllegalArgumentException.class,
-                        () ->
-                                ResourceMigration.forJar(
-                                        new NamespaceRemapper(Map.of()), Set.of(), jar));
+                        () -> JarResources.forJar(new NamespaceRemapper(Map.of()), Set.of(), jar));
             }
         }
     }
@@ -99,11 +99,11 @@ class ResourceMigrationTest {
                                 "{\"mixins\":[\"renderer.json\"]}",
                                 "renderer.json",
                                 "{\"refmap\":\"missing.data\"}"))) {
-            ResourceMigration.forJar(new NamespaceRemapper(Map.of()), Set.of(), jar);
+            JarResources.forJar(new NamespaceRemapper(Map.of()), Set.of(), jar);
         }
     }
 
-    private static String rewrite(ResourceMigration migration, String path, String content) {
+    private static String rewrite(JarResources migration, String path, String content) {
         return new String(
                 migration.rewrite(path, content.getBytes(StandardCharsets.UTF_8)),
                 StandardCharsets.UTF_8);
@@ -138,6 +138,49 @@ class ResourceMigrationTest {
     }
 
     @Test
+    void shiftsExplicitVertexInputsWithoutChangingShaderOutputLocations() {
+        String source =
+                """
+                layout(location = 0) in vec3 Position;
+                layout(location = 1) in vec4 Color;
+                layout(location = 2) in vec2 UV0;
+                layout(location = 3) in ivec2 UV2;
+                layout(location = 4) in vec3 Normal;
+
+                layout(location = 0) out float sphericalVertexDistance;
+                layout(location = 1) out float cylindricalVertexDistance;
+                layout(location = 2) out vec4 vertexColor;
+                layout(location = 3) out vec4 lightMapColor;
+                layout(location = 4) out vec2 texCoord0;
+                layout(location = 5) out vec4 normal;
+                """;
+        String expected =
+                """
+                layout(location = 0) in vec3 Position;
+                layout(location = 1) in vec4 Color;
+                layout(location = 2) in vec2 UV0;
+                layout(location = 3) in ivec2 UV1;
+                layout(location = 4) in ivec2 UV2;
+                layout(location = 5) in vec3 Normal;
+
+                layout(location = 0) out float sphericalVertexDistance;
+                layout(location = 1) out float cylindricalVertexDistance;
+                layout(location = 2) out vec4 vertexColor;
+                layout(location = 3) out vec4 lightMapColor;
+                layout(location = 4) out vec2 texCoord0;
+                layout(location = 5) out vec4 normal;
+                """;
+        assertEquals(expected, rewrite(migration, ResourceMigration.GLOWING_VERTEX_SHADER, source));
+        String unsupported =
+                source.replace(
+                        "layout(location = 4) in vec3 Normal;",
+                        "layout(location = 5) in vec3 Normal;");
+        assertThrows(
+                IllegalArgumentException.class,
+                () -> rewrite(migration, ResourceMigration.GLOWING_VERTEX_SHADER, unsupported));
+    }
+
+    @Test
     void removesRetiredMixinsAndRelocatesDescriptors() {
         String json =
                 "{\"package\":\"com.zurrtum.create.client.mixin\",\"client\":[\"BlockEntityMixin\",\"CameraMixin\",\"PoseStackMixin\"],\"custom\":\"L"
@@ -153,13 +196,13 @@ class ResourceMigrationTest {
                                         StandardCharsets.UTF_8));
         assertEquals(List.of("CameraMixin", "PoseStackMixin"), result.get("client"));
         assertEquals('L' + target + ';', result.get("custom"));
-        assertNull(migration.destination(ResourceMigration.SHADERS + "instance/transformed.vert"));
+        assertNull(migration.destination(SHADERS + "instance/transformed.vert"));
         assertNull(migration.destination("assets/vanillin/flywheel/instance/glyph.vert"));
     }
 
     @Test
     void retainsPrivateFlywheelShaderAndTextureIdentifiersWhenUsingNativeResourceUtil() {
-        String shader = ResourceMigration.SHADERS + "addon/custom.vert";
+        String shader = SHADERS + "addon/custom.vert";
         String texture = "assets/flywheel/textures/addon/custom.png";
         assertEquals(shader, migration.destination(shader));
         assertEquals(texture, migration.destination(texture));

@@ -10,7 +10,11 @@ public final class ScalarMigrationCompiler {
         NativeStoragePlan storage = NativeStoragePlan.compile(writers);
         MigrationCompiler compiler =
                 new MigrationCompiler(classes, writers, storage.fields(), names);
-        NativeFieldRewriter fields = new NativeFieldRewriter(classes, storage.fields());
-        return compiler.compile(fields, compiler::initialize);
+        NativeFieldRewriter fields =
+                new NativeFieldRewriter(classes, storage.fields(), storage.fields());
+        return BatchMigrationCompiler.compile(
+                classes,
+                names,
+                name -> fields.encode(compiler.initialize(classes.classes().get(name)), names));
     }
 }

@@ -24,6 +24,9 @@ import java.lang.reflect.Constructor;
 import java.lang.reflect.Field;
 import java.lang.reflect.Method;
 import java.util.ArrayList;
+import java.util.Arrays;
+import java.util.Collection;
+import java.util.List;
 import java.util.Map;
 
 /** Exercises addon paths that ordinary startup and baseline block samples do not reach. */
@@ -52,7 +55,7 @@ final class AddonCompatibilityChecks {
                         invoke(
                                 behaviour,
                                 "addToGoggleTooltip",
-                                new Class<?>[] {java.util.List.class, boolean.class},
+                                new Class<?>[] {List.class, boolean.class},
                                 new ArrayList<>(),
                                 false);
                         System.out.println(
@@ -289,7 +292,7 @@ final class AddonCompatibilityChecks {
                                                         : new Object(),
                                                 texture);
                             } else {
-                                ((java.util.Collection<Object>) cache).add(texture);
+                                ((Collection<Object>) cache).add(texture);
                             }
                             seeded++;
                         }
@@ -359,7 +362,7 @@ final class AddonCompatibilityChecks {
                                     ? i + 1
                                     : component.equals("y") ? 2 : component.equals("z") ? 3 : 1;
             }
-            java.util.Arrays.fill((int[]) field(mesh, "color").get(mesh), -1);
+            Arrays.fill((int[]) field(mesh, "color").get(mesh), -1);
             field(mesh, "idx").set(mesh, new int[] {0, 1, 2});
             field(mesh, "triangles").set(mesh, new int[] {0});
             Class<?> bakedClass = Class.forName(prefix + "$Baked");

@@ -8,6 +8,7 @@ import dev.engine_room.flywheel.api.backend.BackendManager;
 import dev.engine_room.flywheel.api.visualization.VisualizationManager;
 import net.minecraft.client.Minecraft;
 import net.minecraft.client.gui.screens.TitleScreen;
+import net.minecraft.client.multiplayer.ClientLevel;
 import net.minecraft.core.BlockPos;
 import net.minecraft.core.registries.BuiltInRegistries;
 import net.minecraft.resources.Identifier;
@@ -38,7 +39,7 @@ public final class AdaptedClientSmoke {
     private Object holderBefore;
     private Object cacheBefore;
     private Object attachedBefore;
-    private net.minecraft.client.multiplayer.ClientLevel previousLevel;
+    private ClientLevel previousLevel;
 
     public AdaptedClientSmoke() {
         NeoForge.EVENT_BUS.addListener(this::tick);
@@ -50,13 +51,10 @@ public final class AdaptedClientSmoke {
             if (++ticks > 2400)
                 throw new IllegalStateException("Smoke test timed out at stage " + stage);
             if (stage == 0 && client.gui.screen() instanceof TitleScreen) {
-                if (org.lwjgl.glfw.GLFW.glfwGetWindowAttrib(
-                                client.getWindow().handle(), org.lwjgl.glfw.GLFW.GLFW_VISIBLE)
-                        != org.lwjgl.glfw.GLFW.GLFW_FALSE)
-                    throw new IllegalStateException("Client tests require a hidden window");
+                NativeWindow.assertHidden(client.getWindow().handle());
                 if (!ModList.get().isLoaded("crankshaft")
                         || ModList.get().isLoaded("flywheel")
-                        || ModList.get().isLoaded("create_flywheel"))
+                        || !ModList.get().isLoaded("create_flywheel"))
                     throw new IllegalStateException("Renderer replacement did not take ownership");
                 System.out.println("ADAPTED_SMOKE_MENU_PASSED");
                 stage = 1;
@@ -96,11 +94,14 @@ public final class AdaptedClientSmoke {
                                         BuiltInRegistries.BLOCK
                                                 .getValue(Identifier.parse("create:" + blocks[i]))
                                                 .defaultBlockState());
-                            String[] addons = {
-                                "createaddition:alternator",
-                                "createdieselgenerators:diesel_engine",
-                                "create_connected:parallel_gearbox"
-                            };
+                            String[] addons =
+                                    Boolean.getBoolean("bridge.clientTest.baseOnly")
+                                            ? new String[0]
+                                            : new String[] {
+                                                "createaddition:alternator",
+                                                "createdieselgenerators:diesel_engine",
+                                                "create_connected:parallel_gearbox"
+                                            };
                             for (int i = 0; i < addons.length; i++)
                                 level.setBlockAndUpdate(
                                         new BlockPos(i * 4 + 2, 4, -4),
@@ -158,9 +159,15 @@ public final class AdaptedClientSmoke {
             throw new IllegalStateException("Unexpected backend " + backend + " " + phase);
         var manager = VisualizationManager.getOrThrow(client.level);
         int count = manager.blockEntities().visualCount();
-        if (count < 8)
+        int expected = Boolean.getBoolean("bridge.clientTest.baseOnly") ? 5 : 8;
+        if (count < expected)
             throw new IllegalStateException(
-                    "Expected eight native Create/addon visuals " + phase + ", found " + count);
+                    "Expected "
+                            + expected
+                            + " native Create/addon visuals "
+                            + phase
+                            + ", found "
+                            + count);
         System.out.println(
                 "ADAPTED_NATIVE_VISUALS " + phase + " count=" + count + " backend=" + backend);
     }

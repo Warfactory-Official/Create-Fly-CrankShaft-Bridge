@@ -23,8 +23,10 @@ import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.ArrayList;
+import java.util.Arrays;
 import java.util.List;
 import java.util.Map;
+import java.util.Set;
 import java.util.logging.Handler;
 import java.util.logging.LogRecord;
 import java.util.logging.Logger;
@@ -53,9 +55,9 @@ class DemandMigrationTest {
             }
 
             @Override
-            public java.util.Set<String> entries() {
+            public Set<String> entries() {
                 if (first && failDuringIndexing) throw original;
-                return java.util.Set.of();
+                return Set.of();
             }
 
             @Override
@@ -81,7 +83,9 @@ class DemandMigrationTest {
         var failure =
                 assertThrows(
                         IllegalArgumentException.class,
-                        () -> new DemandMigration(List.of(first, second), first.path(), target));
+                        () ->
+                                new DemandMigration(
+                                        List.of(first, second), first.path(), target, false));
         assertEquals(original, failure);
         assertEquals(2, closed[0]);
         assertEquals(2, failure.getSuppressed().length);
@@ -98,7 +102,7 @@ class DemandMigrationTest {
                                 .getCodeSource()
                                 .getLocation()
                                 .toURI());
-        try (var migration = new DemandMigration(List.of(create), create, target);
+        try (var migration = new DemandMigration(List.of(create), create, target, false);
                 var stream =
                         migration
                                 .sources()
@@ -168,7 +172,7 @@ class DemandMigrationTest {
                 };
         Logger logger = Logger.getLogger(DemandMigration.class.getName());
         logger.addHandler(handler);
-        try (var migration = new DemandMigration(List.of(create, addon), create, target)) {
+        try (var migration = new DemandMigration(List.of(create, addon), create, target, false)) {
             var failure =
                     assertThrows(
                             IllegalArgumentException.class,
@@ -241,7 +245,7 @@ class DemandMigrationTest {
                                 child.toByteArray(),
                                 "fixture/Unsupported.class",
                                 unused.toByteArray()));
-        try (var migration = new DemandMigration(List.of(create, addon), create, target)) {
+        try (var migration = new DemandMigration(List.of(create, addon), create, target, false)) {
             try (var stream =
                     migration
                             .sources()
@@ -257,23 +261,19 @@ class DemandMigrationTest {
                                                 candidate.name.equals(
                                                         "createBridge$stableSprites")));
             }
-            assertTrue(migration.affectedDefinition("fixture/DemandChild"));
-            var source = migration.sources().get(addon);
-            byte[] compiled;
-            try (var stream = source.open("fixture/DemandChild.class")) {
-                compiled = stream.readAllBytes();
-            }
+            byte[] compiled = migration.transformClass("fixture.DemandChild");
+            var source = migration.source(addon);
             ClassNode node = new ClassNode();
             new ClassReader(compiled).accept(node, 0);
             var axis = node.methods.getFirst();
             assertTrue(
-                    java.util.Arrays.stream(axis.instructions.toArray())
+                    Arrays.stream(axis.instructions.toArray())
                             .noneMatch(
                                     instruction ->
                                             instruction instanceof FieldInsnNode field
                                                     && field.name.equals("rotationAxisX")));
             assertTrue(
-                    java.util.Arrays.stream(axis.instructions.toArray())
+                    Arrays.stream(axis.instructions.toArray())
                             .anyMatch(
                                     instruction ->
                                             instruction instanceof MethodInsnNode call
@@ -301,7 +301,8 @@ class DemandMigrationTest {
                                 bytes("{\"refmap\":\"mapping.data\"}"),
                                 "mapping.data",
                                 refmap));
-        try (var migration = new DemandMigration(List.of(create, unrelated), create, target);
+        try (var migration =
+                        new DemandMigration(List.of(create, unrelated), create, target, false);
                 var stream = migration.sources().get(unrelated).open("mapping.data")) {
             assertArrayEquals(refmap, stream.readAllBytes());
         }

@@ -1,6 +1,5 @@
 package mov.movblock.clienttest;
 
-import com.mojang.blaze3d.platform.CompareOp;
 import com.mojang.blaze3d.systems.RenderSystem;
 import dev.engine_room.flywheel.api.backend.Backend;
 import dev.engine_room.flywheel.api.backend.BackendManager;
@@ -98,8 +97,11 @@ final class WaterWheelScene {
                     var handle = (InstanceHandleImpl<?>) instance.handle();
                     var instancer = IndirectInstancer.fromState(handle.state);
                     for (var mesh : instancer.recreate.key().model().meshes()) {
-                        if (mesh.material().depthTest().compareOp
-                                != CompareOp.GREATER_THAN_OR_EQUAL) {
+                        if (!mesh.material()
+                                .depthTest()
+                                .compareOp
+                                .name()
+                                .equals("GREATER_THAN_OR_EQUAL")) {
                             throw new AssertionError(
                                     "Wrong wheel depth comparison at "
                                             + stage

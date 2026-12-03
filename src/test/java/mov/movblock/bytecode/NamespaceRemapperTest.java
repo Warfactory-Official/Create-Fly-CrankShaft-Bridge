@@ -14,9 +14,11 @@ import org.objectweb.asm.tree.ClassNode;
 import org.objectweb.asm.tree.FieldInsnNode;
 import org.objectweb.asm.tree.FieldNode;
 import org.objectweb.asm.tree.FrameNode;
+import org.objectweb.asm.tree.InnerClassNode;
 import org.objectweb.asm.tree.InsnNode;
 import org.objectweb.asm.tree.InvokeDynamicInsnNode;
 import org.objectweb.asm.tree.LdcInsnNode;
+import org.objectweb.asm.tree.MethodInsnNode;
 import org.objectweb.asm.tree.MethodNode;
 import org.objectweb.asm.tree.TypeInsnNode;
 
@@ -212,7 +214,7 @@ class NamespaceRemapperTest {
         add(target, NamespaceRemapper.NATIVE + "lib/util/ResourceUtil");
         String helper = NamespaceRemapper.EMBEDDED + "lib/model/baked/PartialModel";
         add(source, helper);
-        var migration = NamespaceRemapper.forMigration(source, target);
+        var migration = NamespaceRemapper.forMigration(source, target, false, false);
         assertEquals(newType, migration.map(oldType));
         assertEquals(
                 NamespaceRemapper.ADAPTERS + "lib/model/baked/PartialModel", migration.map(helper));
@@ -231,6 +233,64 @@ class NamespaceRemapperTest {
     }
 
     @Test
+    void resolvesApiMemberTypesMovedIntoInheritedInterfaces() {
+        String sourceOwner = NamespaceRemapper.EMBEDDED + "api/visual/ShaderLightVisual";
+        String sourceCollector = sourceOwner + "$SectionCollector";
+        String targetOwner = NamespaceRemapper.NATIVE + "api/visual/ShaderLightVisual";
+        String targetParent = NamespaceRemapper.NATIVE + "api/visual/SectionTrackedVisual";
+        String targetCollector = targetParent + "$SectionCollector";
+        var source = new ClassIndex();
+        add(source, sourceOwner);
+        add(source, sourceCollector);
+        var target = new ClassIndex();
+        add(target, targetParent);
+        add(target, targetCollector);
+        var visual = new ClassNode();
+        visual.name = targetOwner;
+        visual.superName = "java/lang/Object";
+        visual.interfaces.add(targetParent);
+        target.add(visual, "test");
+        var migration = NamespaceRemapper.forMigration(source, target, false, false);
+        var consumer = new ClassNode();
+        consumer.name = "addon/SectionConsumer";
+        consumer.superName = "java/lang/Object";
+        consumer.innerClasses.add(
+                new InnerClassNode(
+                        sourceCollector, sourceOwner, "SectionCollector", Opcodes.ACC_PUBLIC));
+        var collect =
+                new MethodNode(
+                        Opcodes.ACC_PUBLIC,
+                        "collect",
+                        "(L" + sourceCollector + ";)V",
+                        "(L" + sourceOwner + ".SectionCollector;)V",
+                        null);
+        collect.instructions.add(
+                new MethodInsnNode(
+                        Opcodes.INVOKEINTERFACE,
+                        sourceCollector,
+                        "sections",
+                        "(Lit/unimi/dsi/fastutil/longs/LongSet;)V",
+                        true));
+        consumer.methods.add(collect);
+        var result = migration.remap(consumer);
+        var rewritten = result.methods.getFirst();
+        assertEquals("(L" + targetCollector + ";)V", rewritten.desc);
+        assertEquals(rewritten.desc, rewritten.signature);
+        assertEquals(targetCollector, ((MethodInsnNode) rewritten.instructions.getFirst()).owner);
+        assertEquals(targetCollector, result.innerClasses.getFirst().name);
+        assertEquals(targetParent, result.innerClasses.getFirst().outerName);
+
+        add(target, targetOwner + "$SectionCollector");
+        migration = NamespaceRemapper.forMigration(source, target, false, false);
+        rewritten = migration.remap(consumer).methods.getFirst();
+        assertEquals("(L" + targetOwner + "$SectionCollector;)V", rewritten.desc);
+        assertEquals(rewritten.desc, rewritten.signature);
+        assertEquals(
+                targetOwner + "$SectionCollector",
+                ((MethodInsnNode) rewritten.instructions.getFirst()).owner);
+    }
+
+    @Test
     void linkageIncludesInheritedJdkMethods() {
         ClassIndex classes = new ClassIndex();
         ClassNode executor = new ClassNode();
@@ -242,9 +302,9 @@ class NamespaceRemapperTest {
         var bytes = new ClassWriter(0);
         executor.accept(bytes);
         classes.add(bytes.toByteArray(), "test");
-        assertTrue(classes.hasMethod(executor.name, "execute", "(Ljava/lang/Runnable;)V"));
-        assertTrue(classes.hasMethod(executor.name, "getClass", "()Ljava/lang/Class;"));
-        assertFalse(classes.hasMethod(executor.name, "missing", "()V"));
+        assertTrue(classes.findMethod(executor.name, "execute", "(Ljava/lang/Runnable;)V") != null);
+        assertTrue(classes.findMethod(executor.name, "getClass", "()Ljava/lang/Class;") != null);
+        assertFalse(classes.findMethod(executor.name, "missing", "()V") != null);
     }
 
     private static void add(ClassIndex index, String name) {

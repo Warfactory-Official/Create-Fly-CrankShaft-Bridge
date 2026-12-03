@@ -8,6 +8,7 @@ import java.util.zip.ZipFile
 
 plugins {
     id 'java'
+    id 'mov.movblock.tenon' version '0.2.0-SNAPSHOT'
     id 'com.diffplug.spotless' version '8.10.2'
 }
 
@@ -15,12 +16,23 @@ group = 'mov.movblock'
 version = project.bridge_version
 
 repositories {
+    maven {
+        url = 'https://repo.warfactory.co/snapshots'
+        content { includeGroup 'mov.movblock.tenon' }
+    }
     mavenCentral()
     maven {
         url = 'https://maven.fabricmc.net/'
     }
     maven { url = 'https://maven.neoforged.net/releases' }
     maven { url = 'https://libraries.minecraft.net' }
+    ivy {
+        name = 'minecraftClient'
+        url = 'https://piston-data.mojang.com/v1/objects'
+        patternLayout { artifact '[revision]/[artifact].[ext]' }
+        metadataSources { artifact() }
+        content { includeGroup 'com.mojang.minecraft-client' }
+    }
     maven {
         url = 'https://repo.warfactory.co/releases'
         content {
@@ -34,54 +46,92 @@ java {
     withSourcesJar()
 }
 
+tenon {
+    preprocess.set(false)
+}
+
 sourceSets {
+    main {
+        java.setSrcDirs([])
+        resources.setSrcDirs([])
+    }
+    common
+    runtime {
+        compileClasspath += sourceSets.common.output
+        runtimeClasspath += sourceSets.common.output
+    }
+    offline {
+        compileClasspath += sourceSets.common.output
+        runtimeClasspath += sourceSets.common.output
+    }
+    test {
+        compileClasspath += sourceSets.common.output + sourceSets.runtime.output + sourceSets.offline.output
+        runtimeClasspath += sourceSets.common.output + sourceSets.runtime.output + sourceSets.offline.output
+    }
     neoforgeClientTest {
         java.srcDir 'src/clientTestShared/java'
+        java.srcDir "src/clientTest${providers.gradleProperty('clientMinecraftVersion').orElse('26.2').get()}/java"
         compileClasspath += files(providers.gradleProperty('neoClientClasspathFile').map { file(it).readLines() }.orElse([]))
         compileClasspath += files(providers.gradleProperty('neoCrankshaftJar').orElse(''))
         compileClasspath += files(providers.gradleProperty('adaptedEngineJar').orElse(''))
     }
-    neoforge {
-        compileClasspath += sourceSets.main.output
-        runtimeClasspath += sourceSets.main.output
-    }
     neoforgeTest {
-        compileClasspath += sourceSets.main.output + sourceSets.neoforge.output
-        runtimeClasspath += sourceSets.main.output + sourceSets.neoforge.output
+        compileClasspath += sourceSets.common.output + sourceSets.runtime.output + sourceSets.offline.output
+        runtimeClasspath += sourceSets.common.output + sourceSets.runtime.output + sourceSets.offline.output
     }
-    clientTest { java.srcDir 'src/clientTestShared/java' }
-    gametest {
-        compileClasspath += sourceSets.main.output
-        runtimeClasspath += sourceSets.main.output
+    clientTest {
+        java.srcDir 'src/clientTestShared/java'
+        java.srcDir "src/clientTest${providers.gradleProperty('clientMinecraftVersion').orElse('26.2').get()}/java"
     }
 }
 
 configurations {
-    neoforgeImplementation.extendsFrom implementation
-    neoforgeTestImplementation.extendsFrom neoforgeImplementation, testImplementation
+    artifactInspector
+    minecraftClient
+    minecraftApi
+    minecraftApi.extendsFrom minecraftClient
+    runtimeCompileOnly.extendsFrom minecraftApi
+    testImplementation.extendsFrom minecraftApi
+    runtimeImplementation.extendsFrom commonImplementation
+    offlineImplementation.extendsFrom commonImplementation
+    testImplementation.extendsFrom runtimeImplementation, offlineImplementation
+    neoforgeTestImplementation.extendsFrom runtimeImplementation, offlineImplementation, testImplementation
     neoforgeTestRuntimeOnly.extendsFrom testRuntimeOnly
-    gametestImplementation.extendsFrom implementation
-    gametestCompileOnly.extendsFrom compileOnly
-    gametestRuntimeOnly.extendsFrom runtimeOnly
 }
 
 dependencies {
-    testImplementation sourceSets.gametest.output
-    neoforgeCompileOnly "net.neoforged.fancymodloader:loader:${neo_loader_version}"
+    artifactInspector "org.ow2.asm:asm:${asm_version}"
+    artifactInspector "org.ow2.asm:asm-commons:${asm_version}"
+    artifactInspector 'com.google.code.gson:gson:2.14.0'
+    // Official 26.2 client archive from Mojang's version metadata.
+    minecraftClient 'com.mojang.minecraft-client:client:2dc72797acbc1b63fc16a11c4ac393605f453754@jar'
+    minecraftApi 'com.google.code.gson:gson:2.14.0'
+    minecraftApi 'com.google.guava:guava:33.6.0-jre'
+    minecraftApi 'com.mojang:datafixerupper:10.0.21'
+    minecraftApi 'it.unimi.dsi:fastutil:8.5.18'
+    minecraftApi 'org.jspecify:jspecify:1.0.0'
+    runtimeCompileOnly "net.neoforged.fancymodloader:loader:${neo_loader_version}"
+    runtimeCompileOnly 'net.neoforged:accesstransformers:11.0.2'
     neoforgeTestImplementation "net.neoforged.fancymodloader:loader:${neo_loader_version}"
-    compileOnly 'org.joml:joml:1.10.8'
-    compileOnly "net.fabricmc:fabric-loader:${loader_version}"
-    runtimeOnly "net.fabricmc:fabric-loader:${loader_version}"
+    neoforgeTestImplementation 'net.neoforged:accesstransformers:11.0.2'
+    runtimeCompileOnly "net.fabricmc:fabric-loader:${loader_version}"
+    runtimeCompileOnly 'net.fabricmc:sponge-mixin:0.17.3+mixin.0.8.7'
     testImplementation "net.fabricmc:fabric-loader:${loader_version}"
-    testRuntimeOnly 'net.fabricmc:sponge-mixin:0.17.3+mixin.0.8.7'
-    implementation "org.ow2.asm:asm:${asm_version}"
-    implementation "org.ow2.asm:asm-tree:${asm_version}"
-    implementation "org.ow2.asm:asm-commons:${asm_version}"
-    implementation "org.ow2.asm:asm-analysis:${asm_version}"
+    testImplementation 'net.fabricmc:sponge-mixin:0.17.3+mixin.0.8.7'
+    commonImplementation "org.ow2.asm:asm:${asm_version}"
+    commonImplementation "org.ow2.asm:asm-tree:${asm_version}"
+    commonImplementation "org.ow2.asm:asm-commons:${asm_version}"
+    commonImplementation "org.ow2.asm:asm-analysis:${asm_version}"
+    commonImplementation 'com.google.code.gson:gson:2.14.0'
+    commonImplementation 'org.joml:joml:1.10.8'
     testImplementation 'org.junit.jupiter:junit-jupiter:6.1.3'
-    testRuntimeOnly 'org.junit.platform:junit-platform-launcher:6.1.3'
+    testImplementation 'org.junit.platform:junit-platform-launcher:6.1.3'
     testImplementation 'org.lwjgl:lwjgl:3.4.1'
     testImplementation 'org.joml:joml:1.10.8'
+    testImplementation 'com.mojang:brigadier:1.3.10'
+    testImplementation 'com.mojang:authlib:9.0.75'
+    testImplementation 'org.apache.commons:commons-lang3:3.20.0'
+    testImplementation 'io.netty:netty-codec-base:4.2.15.Final'
     testImplementation "dev.engine_room:crankshaft-fabric:${crankshaft_version}"
     def os = System.getProperty('os.name').toLowerCase(Locale.ROOT)
     def arch = System.getProperty('os.arch').toLowerCase(Locale.ROOT)
@@ -89,15 +139,18 @@ dependencies {
     def nativeArch = arch.contains('aarch64') || arch.contains('arm64') ? '-arm64' : ''
     testRuntimeOnly "org.lwjgl:lwjgl:3.4.1:natives-${nativePlatform}${nativeArch}"
 
-    clientTestImplementation 'net.fabricmc.fabric-api:fabric-client-gametest-api-v1:6.0.2+0f4f1dca9e'
+    clientTestImplementation "net.fabricmc.fabric-api:fabric-client-gametest-api-v1:${providers.gradleProperty('clientGameTestApiVersion').orElse('6.0.2+0f4f1dca9e').get()}"
     clientTestCompileOnly files(providers.gradleProperty('clientTestClasspathFile')
             .map { file(it).readLines() }
             .orElse([]))
 }
 
 tasks.named('jar', Jar) {
-    from sourceSets.neoforge.output
-    manifest.attributes('FMLModType': 'LIBRARY', 'Automatic-Module-Name': 'mov.movblock.bridge')
+    from sourceSets.common.output, sourceSets.runtime.output
+    manifest.attributes(
+            'FMLModType': 'LIBRARY',
+            'Automatic-Module-Name': 'mov.movblock.bridge',
+            'MixinConfigs': 'create_crankshaft_bridge.adapted.mixins.json,create_crankshaft_bridge.resources.mixins.json')
 }
 
 tasks.register('neoforgeClientTestJar', Jar) {
@@ -110,7 +163,28 @@ tasks.register('neoforgeClientTestBootstrapJar', Jar) {
     from(sourceSets.neoforgeClientTest.output) { include 'mov/movblock/clienttest/boot/**' }
 }
 
-tasks.named('sourcesJar', Jar) { from sourceSets.neoforge.allSource }
+tasks.named('sourcesJar', Jar) { from sourceSets.common.allSource, sourceSets.runtime.allSource }
+
+tasks.register('commonJar', Jar) {
+    archiveClassifier = 'common'
+    from sourceSets.common.output
+}
+
+tasks.register('offlineJar', Jar) {
+    description = 'Package the standalone offline audit and jar-migration command.'
+    archiveClassifier = 'offline'
+    duplicatesStrategy = DuplicatesStrategy.EXCLUDE
+    from sourceSets.common.output, sourceSets.offline.output
+    from {
+        configurations.offlineRuntimeClasspath.collect { it.directory ? it : zipTree(it) }
+    }
+    exclude 'mov/movblock/diagnostics/**'
+    exclude 'META-INF/*.SF', 'META-INF/*.RSA', 'META-INF/*.DSA', 'META-INF/*.EC'
+    exclude 'module-info.class', 'META-INF/versions/**/module-info.class'
+    manifest.attributes('Main-Class': 'mov.movblock.cli.Main')
+}
+
+tasks.named('assemble') { dependsOn tasks.named('commonJar'), tasks.named('offlineJar') }
 
 tasks.register('neoforgeTest', Test) {
     maxHeapSize = '3g'
@@ -134,16 +208,18 @@ tasks.register('clientTestJar', Jar) {
 tasks.register('runtimeDumpAgentJar', Jar) {
     description = 'Package the optional runtime class-definition capture agent.'
     archiveClassifier = 'runtime-dump-agent'
-    from(sourceSets.gametest.output) {
+    from(sourceSets.offline.output) {
         include 'mov/movblock/diagnostics/**'
     }
     manifest.attributes('Premain-Class': 'mov.movblock.diagnostics.RuntimeBytecodeAgent')
 }
 
-tasks.register('gametestJar', Jar) {
-    description = 'Package development diagnostics and CLI tools without production classes.'
-    archiveClassifier = 'gametest'
-    from sourceSets.gametest.output
+tasks.register('testMinecraftApiJar', Jar) {
+    description = 'Prepare the Minecraft API for tests that supply classes in Minecraft packages.'
+    archiveFileName = 'minecraft-test-api.jar'
+    destinationDirectory = layout.buildDirectory.dir('test-api')
+    from { zipTree(configurations.minecraftClient.singleFile) }
+    exclude 'META-INF/*.SF', 'META-INF/*.RSA', 'META-INF/*.DSA', 'META-INF/*.EC'
 }
 
 tasks.register('verifyProductionArtifacts') {
@@ -171,7 +247,11 @@ tasks.register('verifyProductionArtifacts') {
                         'mov/movblock/bootstrap/BridgeBootstrap.class',
                         'mov/movblock/neoforge/NeoForgeBridge.class',
                         'mov/movblock/neoforge/ReceiverVerifierProcessor.class',
+                        'mov/movblock/bootstrap/FabricClassTransformer.class',
+                        'mov/movblock/neoforge/InertFlywheelLanguageLoader.class',
+                        'create_crankshaft_bridge.resources.mixins.json',
                         'META-INF/services/net.neoforged.neoforgespi.locating.IModFileReader',
+                        'META-INF/services/net.neoforged.neoforgespi.language.IModLanguageLoader',
                         'META-INF/services/net.neoforged.neoforgespi.transformation.ClassProcessor'
                     ]
                     def missing = required.findAll { jar.getEntry(it) == null }
@@ -203,9 +283,34 @@ tasks.register('verifyProductionArtifacts') {
 tasks.named('check') {
     dependsOn tasks.named('verifyProductionArtifacts')
     dependsOn tasks.named('neoforgeTest')
+    dependsOn 'verifyArtifactBoundaries'
 }
 
-tasks.register('stageClientTestDependencies', Copy) {
+def boundaryClasses = layout.buildDirectory.dir('artifact-boundary/classes')
+tasks.register('compileArtifactBoundary', JavaCompile) {
+    source = fileTree('build-tools/java') { include '**/*.java' }
+    classpath = configurations.artifactInspector
+    destinationDirectory = boundaryClasses
+}
+
+tenon.task(tasks.named('compileArtifactBoundary', JavaCompile)) {}
+
+tasks.register('verifyArtifactBoundaries', JavaExec) {
+    group = 'verification'
+    description = 'Enforce production reachability and standalone offline dependency boundaries.'
+    dependsOn tasks.named('compileArtifactBoundary'), tasks.named('jar'), tasks.named('offlineJar')
+    classpath = files(boundaryClasses, configurations.artifactInspector)
+    mainClass = 'mov.movblock.build.ArtifactBoundary'
+    doFirst {
+        args = [tasks.named('jar', Jar).get().archiveFile.get().asFile.absolutePath,
+                tasks.named('offlineJar', Jar).get().archiveFile.get().asFile.absolutePath,
+                sourceSets.common.output.classesDirs.asPath,
+                sourceSets.runtime.output.classesDirs.asPath,
+                sourceSets.offline.output.classesDirs.asPath]
+    }
+}
+
+tasks.register('stageClientTestDependencies', Sync) {
     from configurations.clientTestRuntimeClasspath
     into layout.buildDirectory.dir('client-test/test-mod-dependencies')
 }
@@ -214,14 +319,14 @@ tasks.withType(JavaCompile).configureEach {
     options.release = 25
 }
 
-tasks.named('compileJava', JavaCompile) {
+tasks.withType(JavaCompile).configureEach {
     options.debugOptions.debugLevel = 'source,lines'
 }
 
 spotless {
     lineEndings = LineEnding.UNIX
     java {
-        target 'src/**/*.java'
+        target 'src/**/*.java', 'build-tools/**/*.java'
         googleJavaFormat('1.35.0').aosp().reorderImports(false)
         removeUnusedImports()
         importOrder('', 'java', 'javax', '#')
@@ -238,7 +343,7 @@ spotless {
     }
 }
 
-processResources {
+tasks.named('processRuntimeResources') {
     inputs.property 'version', project.version
     inputs.property 'crankshaftVersion', project.crankshaft_version
     filesMatching('fabric.mod.json') {
@@ -250,6 +355,10 @@ test {
     useJUnitPlatform()
     maxHeapSize = '3g'
     jvmArgs '--enable-native-access=ALL-UNNAMED'
+    def testMinecraft = tasks.named('testMinecraftApiJar', Jar)
+    dependsOn testMinecraft
+    classpath = files(sourceSets.test.runtimeClasspath - configurations.minecraftClient,
+            testMinecraft.flatMap { it.archiveFile })
     if (project.hasProperty('createJar')) {
         systemProperty 'bridge.createJar', project.createJar
     }
@@ -258,7 +367,7 @@ test {
 tasks.register('audit', JavaExec) {
     group = 'verification'
     description = 'Audit original Create Fly and optional addon jars against CrankShaft.'
-    classpath = sourceSets.gametest.runtimeClasspath
+    classpath = sourceSets.offline.runtimeClasspath
     mainClass = 'mov.movblock.cli.AuditMain'
     doFirst {
         if (!project.hasProperty('createJar') || !project.hasProperty('crankshaftJar')) {
@@ -277,7 +386,7 @@ tasks.register('audit', JavaExec) {
 tasks.register('migrate', JavaExec) {
     group = 'verification'
     description = 'Generate replacement jars after migration validation, preserving the supplied inputs.'
-    classpath = sourceSets.gametest.runtimeClasspath
+    classpath = sourceSets.offline.runtimeClasspath
     mainClass = 'mov.movblock.cli.MigrateMain'
     doFirst {
         if (!project.hasProperty('createJar') || !project.hasProperty('crankshaftJar')) {
@@ -296,7 +405,7 @@ tasks.register('migrate', JavaExec) {
 tasks.register('verifyIssue8', JavaExec) {
     group = 'verification'
     description = 'Migrate the pinned released addons from CrankShaft issue 8, including selected bundled consumers.'
-    classpath = sourceSets.gametest.runtimeClasspath
+    classpath = sourceSets.offline.runtimeClasspath
     mainClass = 'mov.movblock.cli.MigrateMain'
     doFirst {
         if (!project.hasProperty('createJar')) {

@@ -30,7 +30,7 @@ class PublicationCoalescingTest {
         var names =
                 new NamespaceRemapper(
                         Map.of(WriterAnalyzer.WRITER, "java/util/function/LongConsumer"));
-        var compiled = new InstanceMigrationCompiler().compile(classes, layout, names);
+        var compiled = BatchMigrationCompiler.compile(classes, layout, names);
         ClassNode emitted = new ClassNode();
         new ClassReader(compiled.get("fixture/CompositeFixture")).accept(emitted, 0);
         var separate =
@@ -118,8 +118,7 @@ class PublicationCoalescingTest {
                 new NamespaceRemapper(
                         Map.of(WriterAnalyzer.WRITER, "java/util/function/LongConsumer"));
         Class<?> type =
-                NativeAbiTest.loader(
-                                new InstanceMigrationCompiler().compile(classes, layout, names))
+                NativeAbiTest.loader(BatchMigrationCompiler.compile(classes, layout, names))
                         .loadClass("fixture.CompositeFixture");
         long first = MemoryUtil.nmemAllocChecked(128), second = MemoryUtil.nmemAllocChecked(128);
         try {

@@ -6,6 +6,7 @@ import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 
 import mov.movblock.bytecode.ClassIndex;
+import mov.movblock.bytecode.ClassInputs;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 import org.junit.jupiter.params.ParameterizedTest;
@@ -17,6 +18,7 @@ import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.HashMap;
+import java.util.List;
 import java.util.Map;
 import java.util.zip.ZipEntry;
 import java.util.zip.ZipOutputStream;
@@ -58,23 +60,23 @@ class ScreenVariantsTest {
         if (demand) {
             Path target = jar("target.jar", "target", Map.of());
             try (DemandMigration migration =
-                    new DemandMigration(java.util.List.of(host, addon), host, target)) {
+                    new DemandMigration(List.of(host, addon), host, target, false)) {
                 var source = migration.source(addon);
                 assertFalse(source.exists(MENU + ".class"));
-                for (String name : java.util.List.of(SCREEN, MENU, MENU + "$Item"))
+                for (String name : List.of(SCREEN, MENU, MENU + "$Item"))
                     try (var stream = migration.source(host).open(name + ".class")) {
                         definitions.put(name, stream.readAllBytes());
                     }
-                for (String name : java.util.List.of(VARIANT, VARIANT + "$Item", "fixture/Factory"))
+                for (String name : List.of(VARIANT, VARIANT + "$Item", "fixture/Factory"))
                     try (var stream = source.open(name + ".class")) {
                         definitions.put(name, stream.readAllBytes());
                     }
             }
         } else {
             ClassIndex classes = new ClassIndex();
-            classes.read(host);
-            classes.read(addon);
-            assertEquals(VARIANT, classes.inputName(addon, MENU));
+            ClassInputs.read(classes, host);
+            var names = ClassInputs.read(classes, addon);
+            assertEquals(VARIANT, names.get(MENU));
             classes.classes()
                     .forEach(
                             (name, node) -> {
@@ -85,6 +87,17 @@ class ScreenVariantsTest {
         }
         ClassLoader loader =
                 new ClassLoader(getClass().getClassLoader()) {
+                    @Override
+                    protected Class<?> loadClass(String name, boolean resolve)
+                            throws ClassNotFoundException {
+                        if (!definitions.containsKey(name.replace('.', '/')))
+                            return super.loadClass(name, resolve);
+                        Class<?> loaded = findLoadedClass(name);
+                        if (loaded == null) loaded = findClass(name);
+                        if (resolve) resolveClass(loaded);
+                        return loaded;
+                    }
+
                     @Override
                     protected Class<?> findClass(String name) throws ClassNotFoundException {
                         byte[] bytes = definitions.get(name.replace('.', '/'));
@@ -118,17 +131,17 @@ class ScreenVariantsTest {
         Path incomplete =
                 jar("incomplete.jar", "ui_addon", Map.of(MENU, type(MENU, SCREEN, 2, true, false)));
         ClassIndex classes = new ClassIndex();
-        classes.read(host);
-        assertThrows(IllegalArgumentException.class, () -> classes.read(incomplete));
+        ClassInputs.read(classes, host);
+        assertThrows(IllegalArgumentException.class, () -> ClassInputs.read(classes, incomplete));
         Path plain =
                 jar(
                         "plain.jar",
                         "plain",
                         Map.of(SCREEN, type(SCREEN, "java/lang/Object", 0, false, false)));
         ClassIndex separate = new ClassIndex();
-        separate.read(host);
+        ClassInputs.read(separate, host);
         // The vanilla Screen itself is infrastructure, not an addon screen variant.
-        assertThrows(IllegalArgumentException.class, () -> separate.read(plain));
+        assertThrows(IllegalArgumentException.class, () -> ClassInputs.read(separate, plain));
     }
 
     private Path jar(String filename, String id, Map<String, byte[]> classes) throws Exception {

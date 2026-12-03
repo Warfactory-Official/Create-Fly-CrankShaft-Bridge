@@ -6,6 +6,7 @@ import dev.engine_room.flywheel.api.backend.BackendManager;
 import dev.engine_room.flywheel.api.visualization.VisualizationManager;
 import dev.engine_room.flywheel.api.visualization.VisualizerRegistry;
 import dev.engine_room.flywheel.backend.BackendConfig;
+import dev.engine_room.flywheel.backend.TerrainMode;
 import dev.engine_room.flywheel.impl.visualization.VisualManagerImpl;
 import mov.movblock.clienttest.mixin.NativeVisualStorageAccess;
 import net.fabricmc.fabric.api.client.gametest.v1.FabricClientGameTest;
@@ -111,13 +112,7 @@ public final class BridgeClientTest implements FabricClientGameTest {
 
     @Override
     public void runTest(ClientGameTestContext context) {
-        context.runOnClient(
-                client -> {
-                    if (org.lwjgl.glfw.GLFW.glfwGetWindowAttrib(
-                                    client.getWindow().handle(), org.lwjgl.glfw.GLFW.GLFW_VISIBLE)
-                            != org.lwjgl.glfw.GLFW.GLFW_FALSE)
-                        throw new IllegalStateException("Client tests require a hidden window");
-                });
+        context.runOnClient(client -> NativeWindow.assertHidden(client.getWindow().handle()));
         context.runOnClient(client -> client.options.fov().set(70));
         if (Boolean.getBoolean("bridge.clientTest.visualInitialization")) {
             VisualInitializationScene.run(context);
@@ -357,9 +352,10 @@ public final class BridgeClientTest implements FabricClientGameTest {
             throw new AssertionError(
                     "Requested " + expectedBackend + " but CrankShaft uses " + backend);
         }
-        String terrain = BackendConfig.INSTANCE.terrainMode().token();
-        if (!terrain.equals(System.getProperty("bridge.clientTest.terrainMode"))) {
-            throw new AssertionError("Unexpected CrankShaft terrain mode: " + terrain);
+        String terrain = System.getProperty("bridge.clientTest.terrainMode");
+        var actualTerrain = BackendConfig.INSTANCE.terrainMode();
+        if (actualTerrain != TerrainMode.byToken(terrain)) {
+            throw new AssertionError("Unexpected CrankShaft terrain mode: " + actualTerrain);
         }
         if (backend.endsWith("mesh_shader")
                 && (terrain.equals("full") || terrain.equals("opaque"))) {
